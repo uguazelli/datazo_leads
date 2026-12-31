@@ -971,8 +971,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('.run-step-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!state.activeBatch) return;
+      const step = btn.dataset.step;
+      if ((step === 'icp_sample' || step === 'icp_all') && !(state.activeBatch.icp_prompt || '').trim()) {
+        const det = $('inlineIcpDetails');
+        if (det) det.open = true;
+        $('inlineIcpPrompt')?.focus();
+        toast('Add a short ideal customer description first, then click Save criteria.', true);
+        return;
+      }
       try {
-        await api(`/api/batches/${state.activeBatch.id}/run/${btn.dataset.step}`, { method: 'POST' });
+        await api(`/api/batches/${state.activeBatch.id}/run/${step}`, { method: 'POST' });
         setRunButtonsDisabled(true);
       } catch (err) {
         toast(err.message, true);

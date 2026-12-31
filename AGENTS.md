@@ -22,7 +22,7 @@ Datazo/
 
 ## Architecture (`ops/`)
 
-- **Runtime:** Single-container Docker Compose (`http://localhost:8080`) running Python 3.12 + FastAPI + Uvicorn.
+- **Runtime:** Single-container Docker Compose (`http://localhost:8084` → container port `8080`) running Python 3.12 + FastAPI + Uvicorn.
 - **Database:** SQLite in WAL mode (`ops/data/datazo_ops.db`) with 30-day global caches for checked domains and verified emails, plus a permanent global hard-bounce blacklist.
 - **Async jobs:** In-memory `asyncio` task manager (`ops/app/job_runner.py`) streaming live progress over SSE (`/api/batches/{id}/events`). Never hold a SQLite write transaction open across an `await` HTTP call.
 - **External APIs:**

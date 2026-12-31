@@ -932,7 +932,7 @@ textarea {
 }
 
 .search-input {
-  min-width: 240px;
+  min-width: 220px;
 }
 
 .checkbox-row {
@@ -993,6 +993,7 @@ textarea {
   padding: 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .data-table tbody tr:last-child td {
@@ -1051,6 +1052,7 @@ textarea {
 
 .signal-btn {
   display: inline-block;
+  max-width: 280px;
   text-align: left;
   padding: 4px 9px;
   border-radius: var(--radius-sm);
@@ -1060,6 +1062,9 @@ textarea {
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .signal-btn:hover { background: #DBEAFE; }
