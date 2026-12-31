@@ -67,34 +67,34 @@ def build_signal_for_lead(lead: sqlite3.Row | dict[str, Any], company: sqlite3.R
 
     # Priority 1: Open jobs / ATS detected
     if has_open_jobs and jobs_snippet:
-        source = f"ATS detectado ({careers_url})" if careers_url else "Scan da homepage"
+        source = f"ATS detected ({careers_url})" if careers_url else "Homepage scan"
         return jobs_snippet, source, "hiring"
 
     # Priority 2: Recent job change from Apollo
     job_change = str(extra.get("job_change") or "").strip()
     if job_change and job_change.lower() not in ("no", "false", "0", "none"):
         label = job_change if len(job_change) <= 60 else job_change[:57] + "..."
-        return f"Mudança recente: {label}", "Export Apollo", "job-change"
+        return f"Recent role change: {label}", "Apollo export", "job-change"
 
     # Priority 3: High-signal Tech Stack / Ads pixels detected
     top_techs = _pick_top_techs(tech_stack, limit=2)
     if top_techs:
-        signal_text = f"Usa {' + '.join(top_techs)}"
-        return signal_text, "Scan HTML/DNS do site", "tech-ads"
+        signal_text = f"Uses {' + '.join(top_techs)}"
+        return signal_text, "Website HTML/DNS scan", "tech-ads"
 
     # Priority 4: Objective business summary from Step 3
     if business_summary:
         short = business_summary if len(business_summary) <= 85 else business_summary[:82] + "..."
-        return short, "Resumo IA da homepage", "context"
+        return short, "AI homepage summary", "context"
 
     # Priority 5: Careers link (non-ATS) or Apollo industry fallback
     if careers_url:
-        return "Página de carreiras ativa", f"Site ({careers_url})", "hiring"
+        return "Active careers page", f"Website ({careers_url})", "hiring"
 
     ind = (lead["industry"] or "").strip()
     if ind:
-        return f"Atuação em {ind}", "Dados Apollo", "context"
-    return "Empresa B2B verificada", "Verificação de domínio", "context"
+        return f"Industry: {ind}", "Apollo data", "context"
+    return "Verified B2B company", "Domain check", "context"
 
 
 def enrich_signals_for_batch(conn: sqlite3.Connection, batch_id: int) -> int:

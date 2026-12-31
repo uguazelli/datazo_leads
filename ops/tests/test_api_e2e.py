@@ -19,6 +19,7 @@ def _wait_for_job(client: TestClient, batch_id: int, timeout: float = 15.0) -> d
 
 def test_full_pipeline_e2e_dry_run(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(config.settings, "data_dir", str(tmp_path))
+    monkeypatch.setattr(config.settings, "output_dir", str(tmp_path / "output"))
     monkeypatch.setattr(config.settings, "dry_run", True)
     init_db()
     set_effective_dry_run(True)
@@ -87,11 +88,17 @@ def test_full_pipeline_e2e_dry_run(tmp_path: Path, monkeypatch):
         assert after_alloc["stats"]["delivered"] > 0
         assert after_alloc["stats"]["delivered"] <= 15
 
-        # Step 9: CSV + Webhook dry-run + Sheets dry-run
+        # Step 9: CSV download + Save CSV to output/ + Webhook dry-run + Sheets dry-run
         csv_resp = client.get(f"/api/batches/{batch_id}/export/csv?scope=delivered")
         assert csv_resp.status_code == 200
         assert "Contact Name,First Name,Last Name,Email" in csv_resp.text
         assert "Buying Signal" in csv_resp.text
+
+        save_resp = client.post(f"/api/batches/{batch_id}/export/save-csv?scope=delivered")
+        assert save_resp.status_code == 200
+        saved = save_resp.json()
+        assert saved["rows_written"] == after_alloc["stats"]["delivered"]
+        assert (tmp_path / "output" / saved["filename"]).is_file()
 
         wh_resp = client.post(
             f"/api/batches/{batch_id}/export/webhook",

@@ -12,16 +12,16 @@ from app.config import settings
 from app.db import db_session, get_effective_dry_run, utc_now_iso
 from app.job_runner import JobContext
 
-_SYSTEM_PROMPT = """Você é um analista de qualificação B2B rigoroso.
-Sua tarefa é ler as informações da homepage de uma empresa e decidir se ela pertence ao ICP (Ideal Customer Profile) do cliente.
-Responda APENAS com um objeto JSON válido com exatamente estas chaves:
+_SYSTEM_PROMPT = """You are a strict B2B lead qualification analyst.
+Read the company's homepage information and decide whether it matches the client's Ideal Customer Profile (ICP).
+Reply ONLY with a valid JSON object containing exactly these keys:
 {
-  "is_icp": true ou false,
-  "confidence": número inteiro de 0 a 100,
-  "reason": "1 frase curta e objetiva em português explicando o motivo",
-  "business_summary": "1 frase factual em português descrevendo o que a empresa vende/faz (útil como contexto comercial)"
+  "is_icp": true or false,
+  "confidence": integer from 0 to 100,
+  "reason": "1 short, objective sentence in English explaining the decision",
+  "business_summary": "1 factual sentence in English describing what the company sells or does (useful as outreach context)"
 }
-Sem markdown, sem texto fora do JSON."""
+No markdown, no text outside the JSON."""
 
 
 def _parse_json_object(raw_text: str) -> dict[str, Any]:
@@ -66,15 +66,15 @@ def _simulate_icp(
             return {
                 "is_icp": False,
                 "confidence": 88,
-                "reason": f"Fora do ICP: corresponde a critério negativo ('{term}').",
-                "business_summary": f"Atua com foco em {comp.get('industry') or 'segmento excluído'}.",
+                "reason": f"Excluded: matches negative criterion ('{term}').",
+                "business_summary": f"Operates in {comp.get('industry') or 'an excluded segment'}.",
             }
     if any(k in blob for k in builtin_off_icp):
         return {
             "is_icp": False,
             "confidence": 85,
-            "reason": "Fora do ICP: segmento B2C/institucional sem aderência ao perfil alvo (simulado).",
-            "business_summary": f"{comp.get('clean_company_name') or comp['domain']} atua no setor de {comp.get('industry') or 'varejo local'}.",
+            "reason": "Off-ICP: consumer or institutional segment outside target profile (simulated).",
+            "business_summary": f"{comp.get('clean_company_name') or comp['domain']} operates in {comp.get('industry') or 'local retail'}.",
         }
 
     # Check positive keyword matches
@@ -91,14 +91,14 @@ def _simulate_icp(
         return {
             "is_icp": True,
             "confidence": score,
-            "reason": f"Aderente ao ICP: oferta e porte compatíveis no setor {ind} (simulado).",
-            "business_summary": f"{comp.get('clean_company_name') or comp['domain']} oferece serviços/tecnologia de {ind} para empresas.",
+            "reason": f"Matches ICP: offering and size fit the {ind} target profile (simulated).",
+            "business_summary": f"{comp.get('clean_company_name') or comp['domain']} provides {ind} solutions for businesses.",
         }
     return {
         "is_icp": False,
         "confidence": 64,
-        "reason": "Baixa aderência ao ICP: homepage sem sinais claros do perfil desejado (simulado).",
-        "business_summary": f"{comp.get('clean_company_name') or comp['domain']} atua em nicho genérico.",
+        "reason": "Weak ICP fit: homepage lacks clear signals for the target profile (simulated).",
+        "business_summary": f"{comp.get('clean_company_name') or comp['domain']} operates in a general niche.",
     }
 
 
@@ -111,7 +111,7 @@ async def _classify_via_openrouter(
     api_key = settings.openrouter_api_key.strip()
     if not api_key:
         raise RuntimeError(
-            "OPENROUTER_API_KEY não configurada no .env. Ative o modo DRY-RUN ou configure a chave."
+            "OPENROUTER_API_KEY is not configured in ops/.env. Enable Test Mode or add your key."
         )
 
     excerpt = (comp.get("homepage_excerpt") or "").strip()
@@ -125,14 +125,14 @@ async def _classify_via_openrouter(
                 excerpt = row["homepage_text"][:3500]
 
     user_prompt = (
-        f"ICP Desejado:\n{icp_prompt or 'Empresas B2B com site ativo'}\n\n"
-        f"Critérios Negativos (excluir se bater):\n{negative_icp or 'Nenhum especificado'}\n\n"
-        f"Empresa: {comp.get('clean_company_name') or comp['domain']}\n"
-        f"Domínio: {comp['domain']}\n"
-        f"Setor (Apollo): {comp.get('industry') or 'Não informado'}\n"
-        f"Porte (Apollo): {comp.get('employees') or 'Não informado'}\n"
-        f"Título do site: {comp.get('page_title') or 'N/A'}\n"
-        f"Texto da homepage:\n{excerpt or '(Site protegido por WAF — avalie usando nome, domínio e setor)'}"
+        f"Target ICP:\n{icp_prompt or 'Active B2B companies with a live website'}\n\n"
+        f"Negative Criteria (reject if matched):\n{negative_icp or 'None specified'}\n\n"
+        f"Company: {comp.get('clean_company_name') or comp['domain']}\n"
+        f"Domain: {comp['domain']}\n"
+        f"Industry (Apollo): {comp.get('industry') or 'Unknown'}\n"
+        f"Employees (Apollo): {comp.get('employees') or 'Unknown'}\n"
+        f"Website title: {comp.get('page_title') or 'N/A'}\n"
+        f"Homepage text:\n{excerpt or '(Protected by WAF — evaluate using name, domain, and industry)'}"
     )
 
     url = f"{settings.openrouter_base_url.rstrip('/')}/chat/completions"
@@ -185,7 +185,7 @@ async def run_icp_classification(ctx: JobContext, mode: str = "sample", sample_s
     with db_session() as conn:
         batch = conn.execute("SELECT * FROM batches WHERE id = ?", (ctx.batch_id,)).fetchone()
         if batch is None:
-            raise RuntimeError("Pedido não encontrado.")
+            raise RuntimeError("Batch not found.")
         icp_prompt = batch["icp_prompt"] or ""
         negative_icp = batch["negative_icp"] or ""
 
@@ -216,17 +216,17 @@ async def run_icp_classification(ctx: JobContext, mode: str = "sample", sample_s
             ]
 
     if not companies:
-        await ctx.set_total(0, "Nenhuma empresa pendente para classificação de ICP.")
+        await ctx.set_total(0, "No pending companies left to qualify.")
         return
 
     if not dry_run and not settings.openrouter_api_key.strip():
         raise RuntimeError(
-            "OPENROUTER_API_KEY não configurada no .env. Configure sua chave ou ative o modo DRY-RUN."
+            "OPENROUTER_API_KEY is not configured in ops/.env. Add your key or switch to Test Mode."
         )
 
-    mode_label = f"amostra ({len(companies)})" if mode == "sample" else f"lote completo ({len(companies)})"
-    engine = "DRY-RUN (heurística local)" if dry_run else f"OpenRouter ({settings.openrouter_model})"
-    await ctx.set_total(len(companies), f"Classificando ICP — {mode_label} via {engine}...")
+    mode_label = f"sample ({len(companies)})" if mode == "sample" else f"remaining ({len(companies)})"
+    engine = "test mode (local heuristic)" if dry_run else f"OpenRouter ({settings.openrouter_model})"
+    await ctx.set_total(len(companies), f"Qualifying {mode_label} via {engine}...")
 
     sem = asyncio.Semaphore(8)
     approved_count = 0
@@ -286,14 +286,14 @@ async def run_icp_classification(ctx: JobContext, mode: str = "sample", sample_s
 
                     await ctx.advance(
                         succeeded=True,
-                        message=f"{comp['domain']} -> {'APROVADA' if res['is_icp'] else 'REJEITADA'} ({res['confidence']}%)",
+                        message=f"{comp['domain']} -> {'APPROVED' if res['is_icp'] else 'REJECTED'} ({res['confidence']}%)",
                     )
                 except Exception as exc:
                     await ctx.advance(
                         succeeded=False,
-                        message=f"{comp['domain']} -> erro IA: {exc}",
+                        message=f"{comp['domain']} -> AI error: {exc}",
                     )
 
         await asyncio.gather(*(_worker(c) for c in companies))
 
-    await ctx.log(f"ICP concluído: {approved_count} aprovadas, {rejected_count} rejeitadas.")
+    await ctx.log(f"Qualification complete: {approved_count} approved, {rejected_count} rejected.")

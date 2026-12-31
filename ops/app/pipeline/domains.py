@@ -152,7 +152,7 @@ def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tupl
     for ats_name, pattern in _ATS_SIGNATURES:
         if pattern.search(html):
             has_open_jobs = 1
-            jobs_snippet = f"Vagas via {ats_name}"
+            jobs_snippet = f"Hiring via {ats_name}"
             break
 
     try:
@@ -166,14 +166,14 @@ def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tupl
                 if not jobs_snippet:
                     for ats_name, pat in _ATS_SIGNATURES:
                         if pat.search(abs_url):
-                            jobs_snippet = f"Vagas via {ats_name}"
+                            jobs_snippet = f"Hiring via {ats_name}"
                             break
                 break
             if not careers_url and _CAREERS_HREF_RE.search(href):
                 careers_url = abs_url
                 text_hint = a.get_text(" ", strip=True)[:60]
                 if not jobs_snippet:
-                    jobs_snippet = f"Página de carreiras ({text_hint})" if text_hint else "Página de carreiras ativa"
+                    jobs_snippet = f"Careers page ({text_hint})" if text_hint else "Active careers page"
     except Exception:
         pass
 
@@ -209,7 +209,7 @@ def _simulate_domain(domain: str, company_name: str, industry: str) -> dict[str,
             "is_alive": 0,
             "is_parked": 0,
             "is_waf_protected": 0,
-            "fail_reason": "DNS não resolveu / site fora do ar (simulado)",
+            "fail_reason": "DNS failed / site offline (simulated)",
             "page_title": "",
             "homepage_text": "",
             "tech_stack_json": "[]",
@@ -225,7 +225,7 @@ def _simulate_domain(domain: str, company_name: str, industry: str) -> dict[str,
             "is_alive": 0,
             "is_parked": 1,
             "is_waf_protected": 0,
-            "fail_reason": "Domínio estacionado / à venda (simulado)",
+            "fail_reason": "Parked / for-sale domain (simulated)",
             "page_title": "Domain is for sale",
             "homepage_text": "This domain is parked and available for purchase.",
             "tech_stack_json": "[]",
@@ -255,17 +255,17 @@ def _simulate_domain(domain: str, company_name: str, industry: str) -> dict[str,
     has_jobs = 1 if (h % 3 == 0) else 0
     if has_jobs:
         ats_name, careers_url = ats_choices[h % len(ats_choices)]
-        jobs_snippet = f"Vagas via {ats_name}"
+        jobs_snippet = f"Hiring via {ats_name}"
     else:
         careers_url = f"https://{domain}/careers" if (h % 2 == 0) else ""
-        jobs_snippet = "Página de carreiras ativa" if careers_url else ""
+        jobs_snippet = "Active careers page" if careers_url else ""
 
     ind_label = industry or "B2B Services"
     name_label = company_name or domain
     homepage_text = (
         f"{name_label} — {ind_label}. "
-        f"Oferecemos soluções para empresas de médio porte com foco em operação, eficiência e crescimento previsível. "
-        f"Atendemos equipes comerciais e de operações usando {', '.join(techs[:2])}."
+        f"We help mid-market teams improve operations, efficiency, and predictable revenue growth "
+        f"using {', '.join(techs[:2])}."
     )
 
     return {
@@ -294,7 +294,7 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
             "is_alive": 0,
             "is_parked": 0,
             "is_waf_protected": 0,
-            "fail_reason": "Falha DNS (domínio sem registro A/AAAA)",
+            "fail_reason": "DNS lookup failed (no A/AAAA record)",
             "page_title": "",
             "homepage_text": "",
             "tech_stack_json": "[]",
@@ -322,7 +322,7 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
             "is_alive": 0,
             "is_parked": 0,
             "is_waf_protected": 0,
-            "fail_reason": f"Site inacessível ({last_err or 'erro de conexão'})",
+            "fail_reason": f"Site unreachable ({last_err or 'connection error'})",
             "page_title": "",
             "homepage_text": "",
             "tech_stack_json": "[]",
@@ -356,7 +356,7 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
             "is_parked": 0,
             "is_waf_protected": 1,
             "fail_reason": "",
-            "page_title": f"{domain} (protegido por WAF)",
+            "page_title": f"{domain} (WAF protected)",
             "homepage_text": "",
             "tech_stack_json": json.dumps(techs, ensure_ascii=False),
             "mx_provider": mx_provider,
@@ -394,7 +394,7 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
             "is_alive": 0,
             "is_parked": 1,
             "is_waf_protected": 0,
-            "fail_reason": "Domínio estacionado, à venda ou vazio",
+            "fail_reason": "Parked, for-sale, or empty domain",
             "page_title": title,
             "homepage_text": page_text[:1000],
             "tech_stack_json": "[]",
@@ -528,12 +528,12 @@ async def run_check_domains(ctx: JobContext) -> None:
         ]
 
     if not pending:
-        await ctx.set_total(0, "Nenhum domínio pendente para verificar.")
+        await ctx.set_total(0, "No pending domains to check.")
         return
 
-    mode_label = "DRY-RUN (simulado)" if dry_run else "LIVE (DNS + HTTP)"
+    mode_label = "test mode (simulated)" if dry_run else "live mode (DNS + HTTP)"
     await ctx.set_total(
-        len(pending), f"Verificando {len(pending)} domínios únicos em modo {mode_label}..."
+        len(pending), f"Checking {len(pending)} unique domains in {mode_label}..."
     )
 
     sem = asyncio.Semaphore(20)
@@ -571,7 +571,7 @@ async def run_check_domains(ctx: JobContext) -> None:
                         _apply_company_result(conn, comp_id, domain, cached_data, save_cache=False)
                     await ctx.advance(
                         succeeded=bool(cached_data.get("is_alive")),
-                        message=f"[cache] {domain} -> {'ativo' if cached_data.get('is_alive') else 'inativo'}",
+                        message=f"[cache] {domain} -> {'live' if cached_data.get('is_alive') else 'offline'}",
                     )
                     return
 
@@ -587,11 +587,11 @@ async def run_check_domains(ctx: JobContext) -> None:
                     _apply_company_result(conn, comp_id, domain, data, save_cache=save_cache)
 
                 alive = bool(data.get("is_alive"))
-                detail = "ativo" if alive else (data.get("fail_reason") or "inativo")
+                detail = "live" if alive else (data.get("fail_reason") or "offline")
                 await ctx.advance(succeeded=alive, message=f"{domain} -> {detail}")
 
         await asyncio.gather(*(_worker(c) for c in pending))
 
     if cache_hits:
-        await ctx.log(f"{cache_hits} domínios reaproveitados do cache global ({settings.cache_ttl_days}d).")
-    await ctx.log("Verificação de domínios concluída.")
+        await ctx.log(f"Reused {cache_hits} domains from shared cache ({settings.cache_ttl_days}d).")
+    await ctx.log("Website check finished.")

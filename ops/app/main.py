@@ -144,7 +144,7 @@ class ReplaceRequest(BaseModel):
 def serve_index() -> FileResponse:
     index_file = WEB_DIR / "index.html"
     if not index_file.is_file():
-        raise HTTPException(status_code=404, detail="Interface web não encontrada.")
+        raise HTTPException(status_code=404, detail="Web interface not found.")
     return FileResponse(str(index_file))
 
 
@@ -190,7 +190,7 @@ def api_create_client(body: ClientCreate) -> dict[str, Any]:
     with db_session() as conn:
         existing = conn.execute("SELECT id FROM clients WHERE name = ?", (body.name.strip(),)).fetchone()
         if existing:
-            raise HTTPException(status_code=409, detail="Já existe um cliente com este nome.")
+            raise HTTPException(status_code=409, detail="A client with this name already exists.")
         cur = conn.execute(
             """
             INSERT INTO clients (
@@ -271,7 +271,7 @@ def api_get_batch(batch_id: int) -> dict[str, Any]:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
         if row is None:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+            raise HTTPException(status_code=404, detail="Batch not found.")
         latest_job = conn.execute(
             "SELECT * FROM jobs WHERE batch_id = ? ORDER BY id DESC LIMIT 1", (batch_id,)
         ).fetchone()
@@ -287,7 +287,7 @@ def api_update_batch(batch_id: int, body: BatchUpdate) -> dict[str, Any]:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
         if row is None:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+            raise HTTPException(status_code=404, detail="Batch not found.")
 
         fields: dict[str, Any] = {"updated_at": utc_now_iso()}
         if body.name is not None:
@@ -328,11 +328,11 @@ def api_update_batch(batch_id: int, body: BatchUpdate) -> dict[str, Any]:
 @app.delete("/api/batches/{batch_id}")
 def api_delete_batch(batch_id: int) -> dict[str, bool]:
     if job_manager.is_running(batch_id):
-        raise HTTPException(status_code=409, detail="Cancele a execução ativa antes de excluir o pedido.")
+        raise HTTPException(status_code=409, detail="Cancel the running step before deleting this batch.")
     with db_session() as conn:
         cur = conn.execute("DELETE FROM batches WHERE id = ?", (batch_id,))
         if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+            raise HTTPException(status_code=404, detail="Batch not found.")
     return {"deleted": True}
 
 
@@ -344,7 +344,7 @@ def api_delete_batch(batch_id: int) -> dict[str, bool]:
 async def api_upload_csv(batch_id: int, file: UploadFile = File(...)) -> dict[str, Any]:
     raw_bytes = await file.read()
     if not raw_bytes:
-        raise HTTPException(status_code=400, detail="Arquivo CSV vazio.")
+        raise HTTPException(status_code=400, detail="CSV file is empty.")
     text = decode_csv_bytes(raw_bytes)
     with db_session() as conn:
         try:
@@ -358,7 +358,7 @@ async def api_upload_csv(batch_id: int, file: UploadFile = File(...)) -> dict[st
 @app.post("/api/batches/{batch_id}/load-sample")
 def api_load_sample_csv(batch_id: int) -> dict[str, Any]:
     if not SAMPLE_CSV_PATH.is_file():
-        raise HTTPException(status_code=404, detail="Arquivo sample_apollo.csv não encontrado.")
+        raise HTTPException(status_code=404, detail="sample_apollo.csv not found.")
     text = SAMPLE_CSV_PATH.read_text(encoding="utf-8-sig")
     with db_session() as conn:
         try:
@@ -378,7 +378,7 @@ async def api_run_step(batch_id: int, step: str) -> dict[str, Any]:
     with db_session() as conn:
         exists = conn.execute("SELECT id FROM batches WHERE id = ?", (batch_id,)).fetchone()
         if exists is None:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+            raise HTTPException(status_code=404, detail="Batch not found.")
 
     step_map = {
         "domains": run_check_domains,
@@ -388,7 +388,7 @@ async def api_run_step(batch_id: int, step: str) -> dict[str, Any]:
         "allocate_signals": run_allocate_and_signals,
     }
     if step not in step_map:
-        raise HTTPException(status_code=400, detail=f"Etapa inválida: {step}")
+        raise HTTPException(status_code=400, detail=f"Invalid step: {step}")
 
     try:
         job = job_manager.start(batch_id, step, step_map[step])
@@ -501,12 +501,12 @@ def api_patch_company(company_id: int, body: CompanyPatch) -> dict[str, Any]:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM batch_companies WHERE id = ?", (company_id,)).fetchone()
         if row is None:
-            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+            raise HTTPException(status_code=404, detail="Company not found.")
 
         now = utc_now_iso()
         new_status = body.icp_status if body.icp_status is not None else row["icp_status"]
         if new_status not in allowed:
-            raise HTTPException(status_code=400, detail="icp_status inválido.")
+            raise HTTPException(status_code=400, detail="Invalid icp_status.")
         new_reason = body.icp_reason if body.icp_reason is not None else row["icp_reason"]
         new_summary = body.business_summary if body.business_summary is not None else row["business_summary"]
 
@@ -606,7 +606,7 @@ def api_patch_lead(lead_id: int, body: LeadPatch) -> dict[str, Any]:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
         if row is None:
-            raise HTTPException(status_code=404, detail="Lead não encontrado.")
+            raise HTTPException(status_code=404, detail="Lead not found.")
 
         fields: dict[str, Any] = {"updated_at": utc_now_iso()}
         if body.buying_signal is not None:
@@ -618,7 +618,7 @@ def api_patch_lead(lead_id: int, body: LeadPatch) -> dict[str, Any]:
             fields["signal_category"] = body.signal_category.strip()
         if body.delivery_status is not None:
             if body.delivery_status not in ("candidate", "delivered", "reserve", "bounced", "excluded_icp", "excluded_email"):
-                raise HTTPException(status_code=400, detail="delivery_status inválido.")
+                raise HTTPException(status_code=400, detail="Invalid delivery_status.")
             fields["delivery_status"] = body.delivery_status
 
         set_clause = ", ".join(f"{k} = ?" for k in fields)
@@ -637,11 +637,11 @@ def api_patch_lead(lead_id: int, body: LeadPatch) -> dict[str, Any]:
 @app.get("/api/batches/{batch_id}/export/csv")
 def api_export_csv(batch_id: int, scope: str = Query(default="delivered")) -> Response:
     if scope not in ("delivered", "reserve", "replacements", "all_valid"):
-        raise HTTPException(status_code=400, detail="scope inválido.")
+        raise HTTPException(status_code=400, detail="Invalid scope.")
     with db_session() as conn:
         batch = conn.execute("SELECT name FROM batches WHERE id = ?", (batch_id,)).fetchone()
         if batch is None:
-            raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+            raise HTTPException(status_code=404, detail="Batch not found.")
         csv_text = build_csv(conn, batch_id, scope=scope)
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in batch["name"]).strip("_") or f"batch_{batch_id}"
     filename = f"datazo_{safe_name}_{scope}.csv"
@@ -707,7 +707,7 @@ def api_list_replacements(batch_id: int) -> list[dict[str, Any]]:
 def api_replace_preview(batch_id: int, body: ReplaceRequest) -> dict[str, Any]:
     emails = parse_bounced_emails(body.raw_text)
     if not emails:
-        raise HTTPException(status_code=400, detail="Nenhum e-mail válido encontrado no texto informado.")
+        raise HTTPException(status_code=400, detail="No valid email addresses found in the text provided.")
     with db_session() as conn:
         try:
             return preview_replacements(conn, batch_id, emails)
@@ -719,7 +719,7 @@ def api_replace_preview(batch_id: int, body: ReplaceRequest) -> dict[str, Any]:
 def api_replace_commit(batch_id: int, body: ReplaceRequest) -> dict[str, Any]:
     emails = parse_bounced_emails(body.raw_text)
     if not emails:
-        raise HTTPException(status_code=400, detail="Nenhum e-mail válido encontrado no texto informado.")
+        raise HTTPException(status_code=400, detail="No valid email addresses found in the text provided.")
     dry_run = get_effective_dry_run()
     with db_session() as conn:
         try:

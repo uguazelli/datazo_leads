@@ -3,421 +3,671 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Datazo Ops — B2B Lead Pipeline</title>
+  <title>Datazo Ops</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Sidebar -->
-    <aside class="sidebar">
+    <!-- Left Rail -->
+    <aside class="sidebar" aria-label="Workspace navigation">
       <div class="brand">
-        <div class="brand-mark">D</div>
-        <div>
+        <div class="brand-mark" aria-hidden="true">D</div>
+        <div class="brand-text">
           <div class="brand-title">Datazo Ops</div>
-          <div class="brand-sub">Local B2B pipeline</div>
+          <div class="brand-sub">Lead list studio</div>
         </div>
       </div>
 
-      <button id="dryRunToggle" class="mode-pill mode-dry" type="button" title="DRY-RUN simulates every step for free. Switch to LIVE when you want to call real APIs (OpenRouter, Reoon, BounceBan, Google Sheets).">
-        <span class="dot"></span>
-        <span id="dryRunLabel">DRY-RUN (Simulated)</span>
-      </button>
+      <div class="mode-wrap">
+        <button id="dryRunToggle" class="mode-pill mode-dry" type="button" aria-label="Toggle between Test mode and Live mode">
+          <span class="mode-dot" aria-hidden="true"></span>
+          <span id="dryRunLabel">Test mode (free)</span>
+        </button>
+        <button type="button" class="tip-btn" data-tip-for="tip-mode" popovertarget="tip-mode" popovertargetaction="show" aria-label="About Test mode and Live mode">?</button>
+        <div id="tip-mode" popover="hint" class="tip-pop">Test mode simulates website checks, AI qualification, and email verification without spending API credits. Switch to Live mode when your keys are ready in Settings.</div>
+      </div>
 
-      <button id="newBatchBtn" class="btn btn-primary btn-block" type="button">+ New Batch</button>
+      <button id="newBatchBtn" class="btn btn-primary btn-block" type="button">New batch</button>
 
-      <div class="sidebar-label">Batches</div>
-      <div id="batchList" class="batch-list"></div>
+      <div class="sidebar-section-label">Batches</div>
+      <nav id="batchList" class="batch-list" aria-label="Saved batches"></nav>
 
       <div class="sidebar-footer">
-        <button id="settingsBtn" class="btn btn-ghost btn-block" type="button" title="Check which API keys are configured and view shared cache stats">Settings &amp; APIs</button>
+        <button id="settingsBtn" class="btn btn-quiet btn-block" type="button">Settings and APIs</button>
       </div>
     </aside>
 
     <!-- Main Workspace -->
     <main class="main">
-      <div id="toast" class="toast hidden"></div>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
       <!-- Empty state -->
       <section id="emptyState" class="empty-state">
-        <div class="empty-card">
-          <h1>Ready to build your next verified lead list</h1>
-          <p>Create a batch to import an Apollo CSV, check live websites, qualify companies with AI (OpenRouter), verify emails, and export clean leads with a backup pool for replacements.</p>
-          <button id="emptyNewBatchBtn" class="btn btn-primary" type="button">+ Create first batch</button>
+        <div class="empty-panel">
+          <h1>Build a clean B2B lead list in six guided steps</h1>
+          <p>Start a batch to import an Apollo export, check live websites, qualify companies with AI, verify emails, and save a ready-to-send CSV with backup contacts.</p>
+          <div class="btn-row">
+            <button id="emptyNewBatchBtn" class="btn btn-primary" type="button">Create your first batch</button>
+          </div>
         </div>
       </section>
 
-      <!-- Active Batch Workspace -->
-      <section id="workspace" class="workspace hidden">
+      <!-- Active Batch -->
+      <section id="workspace" class="workspace" hidden>
         <header class="ws-header">
-          <div>
-            <div class="ws-kicker" id="wsClientLabel">No client linked</div>
+          <div class="ws-header-main">
             <h1 id="wsTitle" class="ws-title">Batch</h1>
+            <p id="wsSummaryLine" class="ws-meta">Goal: 500 leads, max 2 per company, BounceBan off</p>
           </div>
-          <div class="ws-actions">
-            <button id="toggleConfigBtn" class="btn btn-secondary" type="button" title="Edit ICP description, lead goal, max contacts per company, and BounceBan setting">ICP Rules</button>
-            <button id="deleteBatchBtn" class="btn btn-ghost-danger" type="button">Delete</button>
+          <div class="ws-header-actions">
+            <button id="editRulesBtn" class="btn btn-secondary" type="button">Batch settings</button>
+            <button id="deleteBatchBtn" class="btn btn-danger-quiet" type="button">Delete</button>
           </div>
         </header>
 
-        <!-- Collapsible Config Panel -->
-        <section id="configPanel" class="card config-panel hidden">
-          <div class="config-grid">
-            <label class="field">
-              <span class="label-row">Batch Name</span>
-              <input id="cfgName" type="text" />
-            </label>
-            <label class="field">
-              <span class="label-row">Target Leads <span class="tip" tabindex="0" data-tip="Final number of verified leads to put in the Delivery list (e.g., 500). Any extra valid leads are saved in Reserve for bounce replacements.">?</span></span>
-              <input id="cfgTarget" type="number" min="1" max="50000" />
-            </label>
-            <label class="field">
-              <span class="label-row">Max per Domain <span class="tip" tabindex="0" data-tip="Maximum contacts delivered from the same company website (e.g., 2). Prevents emailing too many people at one company.">?</span></span>
-              <input id="cfgMaxDomain" type="number" min="1" max="20" />
-            </label>
-            <label class="field">
-              <span class="label-row">Verification Buffer <span class="tip" tabindex="0" data-tip="Extra contacts verified per company beyond Max per Domain. If one email bounces/fails, a backup contact is already verified and ready.">?</span></span>
-              <input id="cfgBuffer" type="number" min="0" max="10" />
-            </label>
-          </div>
+        <!-- 6-Step Guided Journey Rail (focal element) -->
+        <div class="journey-rail" role="tablist" aria-label="Pipeline steps">
+          <button type="button" role="tab" class="journey-step" id="tab-step-1" data-step="1" aria-selected="true">
+            <span class="step-circle" aria-hidden="true">1</span>
+            <span class="step-info">
+              <span class="step-name">Import</span>
+              <span class="step-count" id="railCount1">No file yet</span>
+            </span>
+          </button>
+          <button type="button" role="tab" class="journey-step" id="tab-step-2" data-step="2" aria-selected="false">
+            <span class="step-circle" aria-hidden="true">2</span>
+            <span class="step-info">
+              <span class="step-name">Websites</span>
+              <span class="step-count" id="railCount2">Waiting</span>
+            </span>
+          </button>
+          <button type="button" role="tab" class="journey-step" id="tab-step-3" data-step="3" aria-selected="false">
+            <span class="step-circle" aria-hidden="true">3</span>
+            <span class="step-info">
+              <span class="step-name">Qualify</span>
+              <span class="step-count" id="railCount3">Waiting</span>
+            </span>
+          </button>
+          <button type="button" role="tab" class="journey-step" id="tab-step-4" data-step="4" aria-selected="false">
+            <span class="step-circle" aria-hidden="true">4</span>
+            <span class="step-info">
+              <span class="step-name">Emails</span>
+              <span class="step-count" id="railCount4">Waiting</span>
+            </span>
+          </button>
+          <button type="button" role="tab" class="journey-step" id="tab-step-5" data-step="5" aria-selected="false">
+            <span class="step-circle" aria-hidden="true">5</span>
+            <span class="step-info">
+              <span class="step-name">Export</span>
+              <span class="step-count" id="railCount5">Waiting</span>
+            </span>
+          </button>
+          <button type="button" role="tab" class="journey-step" id="tab-step-6" data-step="6" aria-selected="false">
+            <span class="step-circle" aria-hidden="true">6</span>
+            <span class="step-info">
+              <span class="step-name">Bounces</span>
+              <span class="step-count" id="railCount6">0 reported</span>
+            </span>
+          </button>
+        </div>
 
-          <div class="config-grid-2">
-            <label class="field">
-              <span class="label-row">Target ICP (read by AI) <span class="tip" tabindex="0" data-tip="Ideal Customer Profile. Describe who the client wants to sell to. The AI reads each company's homepage and checks if it matches this description.">?</span></span>
-              <textarea id="cfgIcp" rows="3" placeholder="e.g., B2B agencies and SaaS companies in the US with 15–200 employees selling recurring services..."></textarea>
-            </label>
-            <label class="field">
-              <span class="label-row">Negative Criteria (comma-separated) <span class="tip" tabindex="0" data-tip="Types of businesses to exclude automatically (false positives from Apollo filters), e.g., bakery, school, nonprofit, hospital.">?</span></span>
-              <textarea id="cfgNegIcp" rows="3" placeholder="e.g., bakery, school, nonprofit, hospital, local retail"></textarea>
-            </label>
-          </div>
-
-          <div class="config-grid-2">
-            <label class="field">
-              <span class="label-row">Priority Job Titles (comma-separated) <span class="tip" tabindex="0" data-tip="Contacts matching these titles are ranked first when picking the top 2–3 decision-makers per company.">?</span></span>
-              <input id="cfgTitles" type="text" placeholder="e.g., Founder, CEO, VP of Sales, Head of Revenue Operations" />
-            </label>
-            <label class="field">
-              <span class="label-row">Google Sheet URL or ID (Step 9) <span class="tip" tabindex="0" data-tip="Paste the client's shared Google Sheet link or ID. Remember to share it as Editor with the Service Account email shown in Settings & APIs.">?</span></span>
-              <input id="cfgSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
-            </label>
-          </div>
-
-          <div class="config-bottom">
-            <label class="switch-row">
-              <input id="cfgBounceBan" type="checkbox" />
-              <span>Use <strong>BounceBan</strong> on <code>catch-all</code> emails <span class="tip" tabindex="0" data-tip="Reoon checks all emails first (cheaper). Catch-all domains accept any address, so standard verifiers can't be sure. Turn this ON to re-check ONLY catch-all emails with BounceBan (costs extra). Turn OFF to discard catch-all emails and keep costs minimal.">?</span></span>
-            </label>
-            <button id="saveConfigBtn" class="btn btn-primary" type="button">Save settings</button>
-          </div>
-        </section>
-
-        <!-- 5-Stage Funnel Stepper -->
-        <section class="funnel-grid">
-          <div class="step-card">
-            <div class="step-top">
-              <span class="step-num">Steps 1+4+5a</span>
-              <span class="step-badge">CSV <span class="tip tip-end" tabindex="0" data-tip="Imports your raw Apollo CSV, cleans company/person names (removes LLC, Inc., emojis, ALL CAPS), and removes duplicate emails, LinkedIns, or people. Free — no API credits used.">?</span></span>
-            </div>
-            <div class="step-value" id="statRaw">0</div>
-            <div class="step-label">Raw rows (<span id="statActive">0</span> unique · <span id="statDups">0</span> dup.)</div>
-            <div class="step-btns">
-              <label class="btn btn-sm btn-secondary file-btn" title="Upload a raw CSV exported from Apollo">
-                Import CSV
-                <input id="csvUploadInput" type="file" accept=".csv,text/csv" hidden />
-              </label>
-              <button id="loadSampleBtn" class="btn btn-sm btn-ghost" type="button" title="Load 60 sample B2B rows to test the whole workflow">Sample</button>
-            </div>
-          </div>
-
-          <div class="step-card">
-            <div class="step-top">
-              <span class="step-num">Step 2</span>
-              <span class="step-badge">DNS+HTTP <span class="tip tip-end" tabindex="0" data-tip="Checks each unique company website once to remove dead, offline, or parked/for-sale domains. Also scans for installed tools (HubSpot, Shopify, Meta Pixel) and open job boards. Free — no API credits used.">?</span></span>
-            </div>
-            <div class="step-value"><span id="statDomAlive">0</span><span class="muted">/<span id="statDomTotal">0</span></span></div>
-            <div class="step-label">Live domains (<span id="statDomDead">0</span> dead/parked)</div>
-            <div class="step-btns">
-              <button class="btn btn-sm btn-secondary run-step-btn" data-step="domains" type="button" title="Check DNS and website status for all unique domains">Check domains</button>
-            </div>
-          </div>
-
-          <div class="step-card">
-            <div class="step-top">
-              <span class="step-num">Step 3</span>
-              <span class="step-badge">OpenRouter <span class="tip tip-end" tabindex="0" data-tip="AI reads each live company's homepage to confirm it matches your Target ICP and filters out Apollo false positives. Tip: run 'Sample 25' first, review in Companies & ICP, then run 'All'. Uses OpenRouter credits.">?</span></span>
-            </div>
-            <div class="step-value"><span id="statIcpOk">0</span><span class="muted"> ok</span></div>
-            <div class="step-label"><span id="statIcpRej">0</span> rej. · <span id="statIcpPend">0</span> pend.</div>
-            <div class="step-btns">
-              <button class="btn btn-sm btn-secondary run-step-btn" data-step="icp_sample" type="button" title="Classify 25 companies first so you can review accuracy before spending credits on the rest">Sample 25</button>
-              <button class="btn btn-sm btn-primary run-step-btn" data-step="icp_all" type="button" title="Classify all remaining pending companies">All</button>
-            </div>
-          </div>
-
-          <div class="step-card">
-            <div class="step-top">
-              <span class="step-num">Steps 6+7</span>
-              <span class="step-badge" id="bbBadge">Reoon</span>
-            </div>
-            <div class="step-value" id="statEmailOk">0</div>
-            <div class="step-label">Valid · <span id="statCatchAll">0</span> catch-all <span class="tip" tabindex="0" data-tip="Reoon Email Verifier sorts all emails into valid (safe), invalid, or catch-all. If BounceBan (BB) is turned ON in ICP Rules, only catch-all emails are sent to BounceBan. Invalid/risky emails are always removed.">?</span> · <span id="statEmailBad">0</span> inv.</div>
-            <div class="step-btns">
-              <button class="btn btn-sm btn-primary run-step-btn" data-step="verify_emails" type="button" title="Run Reoon Email Verifier (and BounceBan for catch-all if enabled) on approved companies">Verify (<span id="estMv">0</span>)</button>
-            </div>
-          </div>
-
-          <div class="step-card step-card-final">
-            <div class="step-top">
-              <span class="step-num">Steps 5b+8</span>
-              <span class="step-badge step-badge-green">Ready <span class="tip tip-end" tabindex="0" data-tip="Adds a buying signal / context note to every valid lead (open jobs, tech stack, job change, or business summary), enforces Max per Domain, and splits valid leads into Delivered (up to target) and Reserve (backup pool).">?</span></span>
-            </div>
-            <div class="step-value"><span id="statDelivered">0</span><span class="muted"> + <span id="statReserve">0</span></span></div>
-            <div class="step-label">Delivered + Reserve (<span id="statBounced">0</span> bounce)</div>
-            <div class="step-btns">
-              <button class="btn btn-sm btn-secondary run-step-btn" data-step="allocate_signals" type="button" title="Generate buying signals and assign Delivered vs Reserve leads">Signals &amp; Allocate</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Progress & Logs -->
-        <section id="jobBanner" class="job-banner hidden">
-          <div class="job-row">
-            <div>
-              <strong id="jobStepLabel">Running...</strong>
+        <!-- Live Progress Strip (shown while running or on error) -->
+        <section id="jobBanner" class="job-banner" aria-live="polite" hidden>
+          <div class="job-banner-row">
+            <div class="job-banner-title">
+              <strong id="jobStepLabel">Working...</strong>
               <span id="jobCounter" class="mono">0 / 0</span>
             </div>
-            <div class="job-actions">
-              <button id="toggleLogBtn" class="btn btn-sm btn-ghost" type="button">Show log</button>
-              <button id="cancelJobBtn" class="btn btn-sm btn-ghost-danger" type="button">Cancel</button>
-            </div>
+            <button id="cancelJobBtn" class="btn btn-sm btn-danger-quiet" type="button">Cancel</button>
           </div>
-          <div class="progress-track">
-            <div id="jobProgressBar" class="progress-fill" style="width: 0%"></div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="jobProgressTrack">
+            <div id="jobProgressBar" class="progress-fill"></div>
           </div>
-          <pre id="jobLogBox" class="job-log hidden"></pre>
+          <details class="inline-details" id="jobLogDetails">
+            <summary>Activity log</summary>
+            <pre id="jobLogBox" class="log-box"></pre>
+          </details>
         </section>
 
-        <!-- Tabs -->
-        <nav class="tabs">
-          <button class="tab active" data-tab="companies" type="button">Companies &amp; ICP</button>
-          <button class="tab" data-tab="leads" type="button">Leads (Delivered &amp; Reserve)</button>
-          <button class="tab" data-tab="export" type="button">Export (Sheets / CSV / Webhook)</button>
-          <button class="tab" data-tab="replace" type="button">Bounce Replacement</button>
-        </nav>
-
-        <!-- Tab 1: Companies & ICP -->
-        <section id="tab-companies" class="tab-panel active card">
-          <div class="toolbar">
-            <div class="filter-pills" id="compFilters">
-              <button class="pill active" data-filter="all" type="button">All</button>
-              <button class="pill" data-filter="sample" type="button" title="Show only the 25-company sample selected by Step 3">Sample</button>
-              <button class="pill" data-filter="pending" type="button">Pending</button>
-              <button class="pill" data-filter="approved" type="button">Approved</button>
-              <button class="pill" data-filter="rejected" type="button">Rejected</button>
-              <button class="pill" data-filter="dead" type="button">Dead / Parked</button>
-            </div>
-            <input id="compSearch" class="search-input" type="search" placeholder="Search company or domain..." />
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Company / Domain</th>
-                  <th>Website &amp; Stack <span class="tip" tabindex="0" data-tip="Live status plus technologies and job boards detected on the company's homepage.">?</span></th>
-                  <th>Summary / AI ICP <span class="tip" tabindex="0" data-tip="Short reason why the AI approved or rejected this company, plus a factual summary of what it does.">?</span></th>
-                  <th>Score</th>
-                  <th>Status</th>
-                  <th class="col-actions">Override <span class="tip tip-end" tabindex="0" data-tip="Manually approve or reject a company if you disagree with the AI.">?</span></th>
-                </tr>
-              </thead>
-              <tbody id="companiesTbody"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- Tab 2: Leads -->
-        <section id="tab-leads" class="tab-panel card">
-          <div class="toolbar">
-            <div class="filter-pills" id="leadFilters">
-              <button class="pill active" data-filter="delivered" type="button" title="Final leads ready to send to the client">Delivered</button>
-              <button class="pill" data-filter="reserve" type="button" title="Extra verified leads saved as backups if any delivered email hard-bounces">Reserve</button>
-              <button class="pill" data-filter="candidate" type="button">Candidates</button>
-              <button class="pill" data-filter="excluded" type="button">Excluded</button>
-              <button class="pill" data-filter="bounced" type="button">Bounces</button>
-              <button class="pill" data-filter="all" type="button">All</button>
-            </div>
-            <input id="leadSearch" class="search-input" type="search" placeholder="Search name, email, company, or signal..." />
-          </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Contact</th>
-                  <th>Email &amp; Status</th>
-                  <th>Company</th>
-                  <th>Buying Signal / Context <span class="tip" tabindex="0" data-tip="Actionable hook for outreach (open job board, tech stack, job change, or business summary). Click any pill to edit it manually.">?</span></th>
-                  <th>Allocation</th>
-                </tr>
-              </thead>
-              <tbody id="leadsTbody"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- Tab 3: Export -->
-        <section id="tab-export" class="tab-panel">
-          <div class="export-grid">
-            <div class="card export-card">
-              <h3>Datazo Standard CSV</h3>
-              <p>Instant download with cleaned fields, email verification status, buying signal, business summary, and ICP score.</p>
-              <div class="btn-row">
-                <a id="dlDeliveredBtn" class="btn btn-primary" href="#" download title="Download the final Delivered list">Download Delivered (CSV)</a>
-                <button id="saveOutputCsvBtn" class="btn btn-secondary" type="button" title="Write the Delivered CSV directly to ops/output/ on your computer">Save to output/</button>
-                <a id="dlReserveBtn" class="btn btn-secondary" href="#" download title="Download the backup Reserve pool">Download Reserve</a>
-                <a id="dlReplBtn" class="btn btn-ghost" href="#" download title="Download only leads promoted as bounce replacements">Replacements</a>
+        <!-- STEP 1: Import & Clean -->
+        <section id="panel-step-1" class="step-panel" role="tabpanel" aria-labelledby="tab-step-1">
+          <div class="panel-surface">
+            <div class="panel-head">
+              <div>
+                <h2>Import your Apollo CSV</h2>
+                <p>Drop a raw CSV export here. Datazo cleans company names (removing LLC, Inc., emojis, and all caps), normalizes job titles, and removes duplicate people automatically. This step is free.</p>
               </div>
-              <div id="saveCsvResult" class="result-msg hidden"></div>
+              <button type="button" class="tip-btn" data-tip-for="tip-step1" popovertarget="tip-step1" popovertargetaction="show" aria-label="More about importing and deduplicating">?</button>
+              <div id="tip-step1" popover="hint" class="tip-pop">Duplicates are caught by email address, LinkedIn URL, or matching name and company domain. Extra contacts at the same company are kept as backups so Step 4 can replace invalid emails automatically.</div>
             </div>
 
-            <div class="card export-card">
-              <h3 class="label-row">Google Sheets <span class="tip" tabindex="0" data-tip="Writes directly to the client's shared Google Sheet using a Service Account JSON file placed in ops/credentials/google-sa.json.">?</span></h3>
-              <p>Updates 3 tabs automatically: <code>Approved Leads</code>, <code>Summary &amp; QA</code>, and <code>Replacement Log</code>.</p>
-              <div id="saEmailHint" class="hint-box hidden"></div>
-              <label class="field">
-                <span>Spreadsheet URL or ID</span>
-                <input id="expSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
-              </label>
-              <button id="sendSheetsBtn" class="btn btn-primary" type="button">Send to Google Sheets</button>
-              <div id="sheetsResult" class="result-msg hidden"></div>
-            </div>
-
-            <div class="card export-card export-card-wide">
-              <h3 class="label-row">Webhook JSON (CRM / Automation) <span class="tip" tabindex="0" data-tip="Sends all Delivered leads as a JSON POST request to any CRM, Zapier, Make, or n8n webhook URL using the field names you define below.">?</span></h3>
-              <p>Sends all delivered leads via <code>POST</code> JSON using the field mapping below.</p>
-              <div class="config-grid-2">
-                <label class="field">
-                  <span>Webhook URL</span>
-                  <input id="expWebhookUrl" type="url" placeholder="https://hooks.your-crm.com/..." />
+            <div id="csvDropzone" class="dropzone" role="region" aria-label="CSV upload area">
+              <div class="dropzone-icon" aria-hidden="true">↑</div>
+              <p class="dropzone-title">Drop your Apollo CSV file here</p>
+              <p class="dropzone-sub">or choose a file from your computer (UTF-8 or Excel CSV)</p>
+              <div class="btn-row btn-row-center">
+                <label class="btn btn-primary file-btn">
+                  Choose CSV file
+                  <input id="csvUploadInput" type="file" accept=".csv,text/csv" hidden />
                 </label>
-                <div class="field-end">
-                  <button id="sendWebhookBtn" class="btn btn-primary" type="button">Send via Webhook</button>
+                <button id="loadSampleBtn" class="btn btn-secondary" type="button">Try 60-lead sample</button>
+              </div>
+            </div>
+
+            <div id="importStatsRow" class="stat-strip" hidden>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statRaw">0</span>
+                <span class="stat-label">Rows imported</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statActive">0</span>
+                <span class="stat-label">Unique leads kept</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statDups">0</span>
+                <span class="stat-label">Duplicates removed</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statCompaniesInit">0</span>
+                <span class="stat-label">Unique companies</span>
+              </div>
+            </div>
+
+            <div class="info-bar">
+              <div class="info-bar-text">
+                <strong>Target customer profile:</strong>
+                <span id="step1IcpPreview">Not set yet. Add a short description in Batch settings before Step 3.</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-quiet" id="step1EditIcpBtn">Edit</button>
+            </div>
+
+            <div class="panel-footer" id="step1NextWrap" hidden>
+              <span class="footer-note">Ready to check which company websites are live.</span>
+              <button type="button" class="btn btn-primary next-step-btn" data-next="2">Continue to Websites</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 2: Check Websites -->
+        <section id="panel-step-2" class="step-panel" role="tabpanel" aria-labelledby="tab-step-2" hidden>
+          <div class="panel-surface">
+            <div class="panel-head">
+              <div>
+                <h2>Check company websites</h2>
+                <p>Visits each unique website once to remove dead, offline, or parked domains, and scans for installed software and open job boards. Free and does not use API credits.</p>
+              </div>
+              <button type="button" class="btn btn-primary run-step-btn" data-step="domains" id="runDomainsBtn">Check websites</button>
+            </div>
+
+            <div class="stat-strip">
+              <div class="stat-item">
+                <span class="stat-num mono" id="statDomTotal">0</span>
+                <span class="stat-label">Unique websites</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono stat-green" id="statDomAlive">0</span>
+                <span class="stat-label">Live</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono stat-red" id="statDomDead">0</span>
+                <span class="stat-label">Dead or parked</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statDomPending">0</span>
+                <span class="stat-label">Pending</span>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <div class="filter-pills" id="domFilters" role="group" aria-label="Filter websites">
+                <button class="pill active" data-filter="all" type="button">All</button>
+                <button class="pill" data-filter="alive" type="button">Live</button>
+                <button class="pill" data-filter="dead_or_parked" type="button">Dead or parked</button>
+              </div>
+              <input id="domSearch" class="search-input" type="search" placeholder="Search company or domain" aria-label="Search websites" />
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>Status</th>
+                    <th>Detected tools and hiring signals</th>
+                    <th>Leads</th>
+                  </tr>
+                </thead>
+                <tbody id="domainsTbody"></tbody>
+              </table>
+            </div>
+
+            <div class="panel-footer" id="step2NextWrap" hidden>
+              <span class="footer-note">Live websites are ready for AI qualification.</span>
+              <button type="button" class="btn btn-primary next-step-btn" data-next="3">Continue to Qualify</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 3: Qualify ICP (AI) -->
+        <section id="panel-step-3" class="step-panel" role="tabpanel" aria-labelledby="tab-step-3" hidden>
+          <div class="panel-surface">
+            <div class="panel-head">
+              <div>
+                <h2>Qualify companies with AI</h2>
+                <p>OpenRouter reads each live homepage to confirm it fits your ideal customer profile and removes Apollo false positives. Start with a 25-company sample to double-check accuracy before qualifying the rest.</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-secondary run-step-btn" data-step="icp_sample" id="runSampleBtn">Test 25 sample</button>
+                <button type="button" class="btn btn-primary run-step-btn" data-step="icp_all" id="runAllIcpBtn">Qualify remaining</button>
+              </div>
+            </div>
+
+            <details class="inline-details card-details">
+              <summary>Edit ideal customer profile before running</summary>
+              <div class="details-body">
+                <div class="form-grid-2">
+                  <label class="field">
+                    <span>Who should be approved?</span>
+                    <textarea id="inlineIcpPrompt" rows="3" placeholder="e.g., B2B SaaS companies or digital agencies with 15 to 200 employees selling to businesses"></textarea>
+                  </label>
+                  <label class="field">
+                    <span>Who should be rejected? (comma-separated)</span>
+                    <textarea id="inlineNegIcp" rows="3" placeholder="e.g., bakery, school, nonprofit, hospital, local retail"></textarea>
+                  </label>
+                </div>
+                <div class="details-actions">
+                  <button type="button" class="btn btn-sm btn-primary" id="saveInlineIcpBtn">Save criteria</button>
                 </div>
               </div>
-              <label class="field">
-                <span class="label-row">Field mapping (JSON: <code>target_field: datazo_column</code>) <span class="tip" tabindex="0" data-tip="Left side is the key name your CRM/webhook expects; right side is the Datazo Ops column name.">?</span></span>
-                <textarea id="expWebhookMapping" class="mono-area" rows="6"></textarea>
-              </label>
-              <pre id="webhookResult" class="job-log hidden"></pre>
+            </details>
+
+            <div class="stat-strip">
+              <div class="stat-item">
+                <span class="stat-num mono stat-green" id="statIcpOk">0</span>
+                <span class="stat-label">Approved</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono stat-red" id="statIcpRej">0</span>
+                <span class="stat-label">Rejected</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statIcpPend">0</span>
+                <span class="stat-label">Waiting</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono" id="statSampleCount">0</span>
+                <span class="stat-label">In sample</span>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <div class="filter-pills" id="compFilters" role="group" aria-label="Filter companies">
+                <button class="pill active" data-filter="all" type="button">All live</button>
+                <button class="pill" data-filter="sample" type="button">Sample 25</button>
+                <button class="pill" data-filter="approved" type="button">Approved</button>
+                <button class="pill" data-filter="rejected" type="button">Rejected</button>
+                <button class="pill" data-filter="pending" type="button">Waiting</button>
+              </div>
+              <input id="compSearch" class="search-input" type="search" placeholder="Search company or domain" aria-label="Search companies" />
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>AI decision and summary</th>
+                    <th>Score</th>
+                    <th>Status</th>
+                    <th class="col-actions">Manual override</th>
+                  </tr>
+                </thead>
+                <tbody id="companiesTbody"></tbody>
+              </table>
+            </div>
+
+            <div class="panel-footer" id="step3NextWrap" hidden>
+              <span class="footer-note">Approved companies are ready for email verification.</span>
+              <button type="button" class="btn btn-primary next-step-btn" data-next="4">Continue to Emails</button>
             </div>
           </div>
         </section>
 
-        <!-- Tab 4: Bounce Replacement -->
-        <section id="tab-replace" class="tab-panel card">
-          <div class="replace-head">
-            <div>
-              <h3 class="label-row">Hard Bounce Replacement (Step 10) <span class="tip" tabindex="0" data-tip="A hard bounce means an email permanently failed to deliver. Paste them here to blacklist them globally and swap in clean backup leads from the Reserve pool without breaking Max per Domain.">?</span></h3>
-              <p>Paste hard-bounced emails reported after sending (or upload a CSV). They are added to the global blacklist and automatically replaced from the Reserve pool while respecting Max per Domain.</p>
+        <!-- STEP 4: Verify Emails -->
+        <section id="panel-step-4" class="step-panel" role="tabpanel" aria-labelledby="tab-step-4" hidden>
+          <div class="panel-surface">
+            <div class="panel-head">
+              <div>
+                <h2>Verify email addresses</h2>
+                <p>Only contacts at approved companies are checked (plus a small backup buffer in case one bounces). Every email is checked with Reoon first; invalid and risky addresses are removed automatically.</p>
+              </div>
+              <button type="button" class="btn btn-primary run-step-btn" data-step="verify_emails" id="runVerifyBtn">Verify emails</button>
             </div>
-            <label class="btn btn-secondary file-btn" title="Upload a CSV or TXT file containing bounced emails">
-              Load bounce CSV
-              <input id="bounceCsvInput" type="file" accept=".csv,.txt" hidden />
-            </label>
+
+            <!-- Inline BounceBan Option Card (replaces hunting inside settings) -->
+            <div class="option-card">
+              <label class="option-card-label">
+                <input id="inlineBounceBan" type="checkbox" />
+                <div class="option-card-copy">
+                  <div class="option-card-title">
+                    Also check catch-all emails with BounceBan
+                    <button type="button" class="tip-btn" data-tip-for="tip-catchall" popovertarget="tip-catchall" popovertargetaction="show" aria-label="About catch-all emails and BounceBan">?</button>
+                    <div id="tip-catchall" popover="hint" class="tip-pop">A catch-all domain accepts mail for any address, so standard verifiers like Reoon cannot confirm whether a specific inbox exists. BounceBan specializes in checking catch-all emails, at a higher cost per email. Turn this off to skip catch-all addresses and keep costs minimal.</div>
+                  </div>
+                  <p id="bounceBanHintText">Currently off. Catch-all emails will be skipped to keep costs low.</p>
+                </div>
+              </label>
+              <div class="credit-pill">
+                <span class="credit-pill-label">Est. Reoon checks</span>
+                <strong class="mono" id="estReoon">0</strong>
+              </div>
+            </div>
+
+            <div class="stat-strip">
+              <div class="stat-item">
+                <span class="stat-num mono stat-green" id="statEmailSafe">0</span>
+                <span class="stat-label">Valid (Reoon safe)</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono stat-blue" id="statEmailCaSafe">0</span>
+                <span class="stat-label">Catch-all safe</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono stat-amber" id="statCatchAll">0</span>
+                <span class="stat-label">Catch-all skipped</span>
+              </div>
+              <div class="stat-item">
+                <span class="stat-num mono stat-red" id="statEmailBad">0</span>
+                <span class="stat-label">Invalid or risky</span>
+              </div>
+            </div>
+
+            <div class="visual-bar-wrap" aria-label="Email verification breakdown">
+              <div class="visual-bar" id="emailBreakdownBar"></div>
+            </div>
+
+            <div class="panel-footer" id="step4NextWrap" hidden>
+              <span class="footer-note">Verified leads are ready to be enriched and exported.</span>
+              <button type="button" class="btn btn-primary next-step-btn" data-next="5">Continue to Export</button>
+            </div>
           </div>
+        </section>
 
-          <textarea id="bounceInput" class="mono-area" rows="5" placeholder="example1@company.com&#10;example2@other.io"></textarea>
+        <!-- STEP 5: Review & Export -->
+        <section id="panel-step-5" class="step-panel" role="tabpanel" aria-labelledby="tab-step-5" hidden>
+          <div class="panel-surface">
+            <div class="panel-head">
+              <div>
+                <h2>Review and export your list</h2>
+                <p>Builds a buying signal for every verified lead (open jobs, tech stack, role change, or business summary), enforces your max contacts per company, and saves extras into the Reserve pool for bounce replacements.</p>
+              </div>
+              <button type="button" class="btn btn-secondary run-step-btn" data-step="allocate_signals" id="runAllocateBtn">Build final list</button>
+            </div>
 
-          <div class="replace-actions">
-            <label class="switch-row">
+            <!-- Primary Export Bar (CSV front and center) -->
+            <div class="export-hero">
+              <div class="export-hero-stats">
+                <div>
+                  <strong class="mono export-big" id="statDelivered">0</strong>
+                  <span>ready to deliver</span>
+                </div>
+                <div class="export-divider" aria-hidden="true"></div>
+                <div>
+                  <strong class="mono export-big export-muted" id="statReserve">0</strong>
+                  <span>in backup reserve</span>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="saveOutputCsvBtn" class="btn btn-primary" type="button">Save CSV to folder</button>
+                <a id="dlDeliveredBtn" class="btn btn-secondary" href="#" download>Download CSV</a>
+                <a id="dlReserveBtn" class="btn btn-quiet" href="#" download>Reserve CSV</a>
+              </div>
+            </div>
+            <div id="saveCsvResult" class="result-note" hidden></div>
+
+            <!-- Optional integrations neatly tucked away -->
+            <div class="details-stack">
+              <details class="inline-details">
+                <summary>Send to Google Sheets (optional)</summary>
+                <div class="details-body">
+                  <p class="small-note">Updates three tabs automatically: Approved Leads, Summary &amp; QA, and Replacement Log.</p>
+                  <div id="saEmailHint" class="hint-note" hidden></div>
+                  <div class="inline-form-row">
+                    <input id="expSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." aria-label="Google Sheet URL or ID" />
+                    <button id="sendSheetsBtn" class="btn btn-secondary" type="button">Send to Sheets</button>
+                  </div>
+                  <div id="sheetsResult" class="result-note" hidden></div>
+                </div>
+              </details>
+
+              <details class="inline-details">
+                <summary>Send via webhook JSON (optional)</summary>
+                <div class="details-body">
+                  <p class="small-note">Posts all delivered leads as JSON to your CRM, Zapier, Make, or n8n endpoint.</p>
+                  <div class="inline-form-row">
+                    <input id="expWebhookUrl" type="url" placeholder="https://hooks.your-crm.com/..." aria-label="Webhook URL" />
+                    <button id="sendWebhookBtn" class="btn btn-secondary" type="button">Send webhook</button>
+                  </div>
+                  <label class="field">
+                    <span>Field mapping (destination key to Datazo column)</span>
+                    <textarea id="expWebhookMapping" class="mono-area" rows="5"></textarea>
+                  </label>
+                  <pre id="webhookResult" class="log-box" hidden></pre>
+                </div>
+              </details>
+            </div>
+
+            <div class="toolbar toolbar-spaced">
+              <div class="filter-pills" id="leadFilters" role="group" aria-label="Filter leads">
+                <button class="pill active" data-filter="delivered" type="button">Delivered</button>
+                <button class="pill" data-filter="reserve" type="button">Reserve backup</button>
+                <button class="pill" data-filter="bounced" type="button">Bounced</button>
+                <button class="pill" data-filter="excluded" type="button">Excluded</button>
+                <button class="pill" data-filter="all" type="button">All</button>
+              </div>
+              <input id="leadSearch" class="search-input" type="search" placeholder="Search name, email, company, or signal" aria-label="Search leads" />
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Contact</th>
+                    <th>Email</th>
+                    <th>Company</th>
+                    <th>
+                      <span class="th-inline">
+                        Buying signal (click to edit)
+                        <button type="button" class="tip-btn" data-tip-for="tip-signal" popovertarget="tip-signal" popovertargetaction="show" aria-label="About buying signals">?</button>
+                        <div id="tip-signal" popover="hint" class="tip-pop">A short opener context pulled from open job boards, detected software, recent role changes, or the AI summary of the company homepage. Click any signal below to customize it.</div>
+                      </span>
+                    </th>
+                    <th>Group</th>
+                  </tr>
+                </thead>
+                <tbody id="leadsTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- STEP 6: Replace Bounces -->
+        <section id="panel-step-6" class="step-panel" role="tabpanel" aria-labelledby="tab-step-6" hidden>
+          <div class="panel-surface">
+            <div class="panel-head">
+              <div>
+                <h2>Replace hard bounces</h2>
+                <p>After your client sends the campaign, paste any hard-bounced emails here (or load a CSV). Bounced addresses are blocked globally so they never appear again, and clean replacements are pulled from the Reserve pool without exceeding max contacts per company.</p>
+              </div>
+              <label class="btn btn-secondary file-btn">
+                Load bounce CSV
+                <input id="bounceCsvInput" type="file" accept=".csv,.txt" hidden />
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Hard-bounced email addresses</span>
+              <textarea id="bounceInput" class="mono-area" rows="5" placeholder="name@company.com&#10;another@example.io"></textarea>
+            </label>
+
+            <div class="replace-bar">
+              <div class="btn-row">
+                <button id="previewReplaceBtn" class="btn btn-secondary" type="button">Preview swaps</button>
+                <button id="commitReplaceBtn" class="btn btn-primary" type="button" disabled>Confirm replacement</button>
+              </div>
+              <div class="btn-row">
+                <button id="saveReplCsvBtn" class="btn btn-quiet" type="button">Save replacements CSV</button>
+                <a id="dlReplBtn" class="btn btn-quiet" href="#" download>Download replacements</a>
+              </div>
+            </div>
+
+            <label class="checkbox-row">
               <input id="replaceSyncSheets" type="checkbox" />
-              <span>Sync Google Sheets after confirming</span>
+              <span>Also update the connected Google Sheet after confirming</span>
             </label>
-            <div class="btn-row">
-              <button id="previewReplaceBtn" class="btn btn-secondary" type="button" title="See which Reserve leads will replace each bounce before making any changes">Preview replacements</button>
-              <button id="commitReplaceBtn" class="btn btn-primary" type="button" disabled title="Blacklist the bounced emails and promote the previewed Reserve leads into Delivered">Confirm replacement</button>
-            </div>
-          </div>
 
-          <div id="replaceSummary" class="hint-box hidden"></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Hard Bounce</th>
-                  <th>Company</th>
-                  <th>→ Replacement (Reserve Pool)</th>
-                  <th>Title &amp; Signal</th>
-                </tr>
-              </thead>
-              <tbody id="replaceTbody"></tbody>
-            </table>
+            <div id="replaceSummary" class="hint-note" hidden></div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Bounced email</th>
+                    <th>Company</th>
+                    <th>Replacement from reserve</th>
+                    <th>Title and signal</th>
+                  </tr>
+                </thead>
+                <tbody id="replaceTbody"></tbody>
+              </table>
+            </div>
           </div>
         </section>
       </section>
     </main>
   </div>
 
-  <!-- Modal: New Batch -->
-  <div id="newBatchModal" class="modal-backdrop hidden">
-    <div class="modal">
-      <div class="modal-head">
-        <h2>New Batch</h2>
-        <button class="icon-close" data-close="newBatchModal" type="button">×</button>
-      </div>
-      <form id="newBatchForm" class="modal-body">
-        <label class="field">
-          <span>Batch Name</span>
-          <input name="name" type="text" required placeholder="e.g., Acme Client — 500 leads" />
-        </label>
-        <div class="config-grid-2">
-          <label class="field">
-            <span class="label-row">Target Leads <span class="tip" tabindex="0" data-tip="How many verified leads you want to deliver for this order.">?</span></span>
-            <input name="target_count" type="number" value="500" min="1" max="50000" />
-          </label>
-          <label class="field">
-            <span class="label-row">Max per Domain <span class="tip tip-end" tabindex="0" data-tip="Max decision-makers allowed from the same company (usually 2 or 3).">?</span></span>
-            <input name="max_per_domain" type="number" value="2" min="1" max="20" />
-          </label>
-        </div>
-        <label class="field">
-          <span class="label-row">ICP Description <span class="tip" tabindex="0" data-tip="Who is the ideal customer? The AI uses this when reading each company's homepage.">?</span></span>
-          <textarea name="icp_prompt" rows="3" placeholder="e.g., B2B SaaS or digital agencies with 15–200 employees selling to businesses..."></textarea>
-        </label>
-        <label class="field">
-          <span class="label-row">Priority Job Titles (comma-separated) <span class="tip" tabindex="0" data-tip="Preferred roles to pick first when a company has more contacts than Max per Domain.">?</span></span>
-          <input name="target_titles" type="text" value="Founder, CEO, VP of Sales, Head of Operations" />
-        </label>
-        <label class="switch-row">
-          <input name="use_bounceban" type="checkbox" />
-          <span>Use BounceBan to verify <code>catch-all</code> emails <span class="tip" tabindex="0" data-tip="Optional extra verification ONLY for emails that Reoon marks as catch-all. Leave OFF to keep costs minimal.">?</span></span>
-        </label>
-        <div class="modal-foot">
-          <button class="btn btn-secondary" data-close="newBatchModal" type="button">Cancel</button>
-          <button class="btn btn-primary" type="submit">Create Batch</button>
-        </div>
-      </form>
+  <!-- Native Dialog: New Batch -->
+  <dialog id="newBatchDialog" closedby="any" aria-labelledby="newBatchTitle">
+    <div class="dialog-head">
+      <h1 id="newBatchTitle">Create a new batch</h1>
+      <button type="button" class="dialog-close" data-close-dialog="newBatchDialog" aria-label="Close dialog">×</button>
     </div>
-  </div>
+    <form id="newBatchForm" class="dialog-body">
+      <label class="field">
+        <span>Batch name</span>
+        <input name="name" type="text" required autofocus placeholder="e.g., Acme Corp 500 leads" />
+      </label>
+      <div class="form-grid-2">
+        <label class="field">
+          <span>Target leads</span>
+          <input name="target_count" type="number" value="500" min="1" max="50000" />
+        </label>
+        <label class="field">
+          <span>Max contacts per company</span>
+          <input name="max_per_domain" type="number" value="2" min="1" max="20" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Who is the ideal customer? (ICP)</span>
+        <textarea name="icp_prompt" rows="3" placeholder="e.g., B2B SaaS or digital agencies with 15 to 200 employees selling to businesses"></textarea>
+      </label>
 
-  <!-- Modal: Settings & APIs -->
-  <div id="settingsModal" class="modal-backdrop hidden">
-    <div class="modal">
-      <div class="modal-head">
-        <h2>Settings &amp; Global Cache</h2>
-        <button class="icon-close" data-close="settingsModal" type="button">×</button>
+      <details class="inline-details">
+        <summary>Advanced options</summary>
+        <div class="details-body">
+          <label class="field">
+            <span>Priority job titles (comma-separated)</span>
+            <input name="target_titles" type="text" value="Founder, CEO, VP of Sales, Head of Operations" />
+          </label>
+          <label class="checkbox-row">
+            <input name="use_bounceban" type="checkbox" />
+            <span>Also check catch-all emails with BounceBan (extra cost)</span>
+          </label>
+        </div>
+      </details>
+
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-quiet" data-close-dialog="newBatchDialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create batch</button>
       </div>
-      <div class="modal-body">
-        <div id="integrationsList" class="integrations-list"></div>
-        <div class="divider"></div>
-        <h3 class="label-row">SQLite Cache (shared across clients) <span class="tip" tabindex="0" data-tip="Checked websites and verified emails are cached for 30 days so you don't pay twice when different clients target similar companies. Hard bounces stay blacklisted forever.">?</span></h3>
+    </form>
+  </dialog>
+
+  <!-- Native Dialog: Batch Settings -->
+  <dialog id="editRulesDialog" closedby="any" aria-labelledby="editRulesTitle">
+    <div class="dialog-head">
+      <h1 id="editRulesTitle">Batch settings</h1>
+      <button type="button" class="dialog-close" data-close-dialog="editRulesDialog" aria-label="Close dialog">×</button>
+    </div>
+    <form id="editRulesForm" class="dialog-body">
+      <label class="field">
+        <span>Batch name</span>
+        <input id="cfgName" type="text" required autofocus />
+      </label>
+      <div class="form-grid-3">
+        <label class="field">
+          <span>Target leads</span>
+          <input id="cfgTarget" type="number" min="1" max="50000" />
+        </label>
+        <label class="field">
+          <span>Max per company</span>
+          <input id="cfgMaxDomain" type="number" min="1" max="20" />
+        </label>
+        <label class="field">
+          <span>Backup buffer</span>
+          <input id="cfgBuffer" type="number" min="0" max="10" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Who should be approved? (Target ICP)</span>
+        <textarea id="cfgIcp" rows="3"></textarea>
+      </label>
+      <label class="field">
+        <span>Who should be rejected? (comma-separated)</span>
+        <textarea id="cfgNegIcp" rows="2"></textarea>
+      </label>
+      <label class="field">
+        <span>Priority job titles (comma-separated)</span>
+        <input id="cfgTitles" type="text" />
+      </label>
+      <label class="field">
+        <span>Google Sheet URL or ID (optional)</span>
+        <input id="cfgSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
+      </label>
+      <label class="checkbox-row">
+        <input id="cfgBounceBan" type="checkbox" />
+        <span>Use BounceBan on catch-all emails</span>
+      </label>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-quiet" data-close-dialog="editRulesDialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Dialog: Settings & APIs -->
+  <dialog id="settingsDialog" closedby="any" aria-labelledby="settingsTitle">
+    <div class="dialog-head">
+      <h1 id="settingsTitle">Settings and APIs</h1>
+      <button type="button" class="dialog-close" data-close-dialog="settingsDialog" aria-label="Close dialog">×</button>
+    </div>
+    <div class="dialog-body">
+      <div id="integrationsList" class="integrations-list"></div>
+      <div class="cache-section">
+        <h3>Shared 30-day cache</h3>
+        <p class="small-note">Websites and emails checked recently are reused across clients so you do not pay twice. Hard bounces stay blocked permanently.</p>
         <div id="cacheStatsGrid" class="cache-grid"></div>
-        <p class="small-muted">Edit <code>ops/.env</code> and restart the container (<code>docker compose restart</code>) to activate new API keys.</p>
+      </div>
+      <p class="small-note">Edit <code>ops/.env</code> and run <code>docker compose restart</code> to activate new API keys.</p>
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-primary" data-close-dialog="settingsDialog">Done</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script src="/static/app.js"></script>
 </body>

@@ -136,7 +136,7 @@ def _select_buffer_candidates(conn, batch_id: int) -> tuple[list[dict[str, Any]]
         (batch_id,),
     ).fetchone()
     if batch is None:
-        raise RuntimeError("Pedido não encontrado.")
+        raise RuntimeError("Batch not found.")
 
     buffer_limit = int(batch["max_per_domain"]) + int(batch["verify_buffer"])
     use_bb = bool(batch["use_bounceban"])
@@ -249,7 +249,7 @@ async def run_verify_emails(ctx: JobContext) -> None:
         candidates, buffer_limit, use_bb = _select_buffer_candidates(conn, ctx.batch_id)
 
     if not candidates:
-        await ctx.set_total(0, "Nenhum e-mail pendente de validação no buffer das empresas aprovadas.")
+        await ctx.set_total(0, "No pending emails left to verify for approved companies.")
         return
 
     if not dry_run:
@@ -263,11 +263,11 @@ async def run_verify_emails(ctx: JobContext) -> None:
                 "BounceBan is enabled, but BOUNCEBAN_API_KEY is not configured in .env."
             )
 
-    mode_str = "DRY-RUN (simulado)" if dry_run else "LIVE (API)"
-    bb_str = "LIGADO" if use_bb else "DESLIGADO"
+    mode_str = "test mode (simulated)" if dry_run else "live mode (API)"
+    bb_str = "ON" if use_bb else "OFF"
     await ctx.set_total(
         len(candidates),
-        f"Validando {len(candidates)} e-mails (buffer={buffer_limit}/domínio, BounceBan={bb_str}) em {mode_str}...",
+        f"Verifying {len(candidates)} emails (buffer={buffer_limit}/domain, BounceBan={bb_str}) in {mode_str}...",
     )
 
     sem = asyncio.Semaphore(10)
@@ -356,16 +356,16 @@ async def run_verify_emails(ctx: JobContext) -> None:
                     tag = "[cache] " if used_cache else ""
                     await ctx.advance(True, f"{tag}{email} -> {final_status}")
                 except Exception as exc:
-                    await ctx.advance(False, f"{email} -> erro: {exc}")
+                    await ctx.advance(False, f"{email} -> error: {exc}")
 
         await asyncio.gather(*(_worker(c) for c in candidates))
 
     await ctx.log(
-        "Validação concluída: "
-        f"{counters['verified']} válidos, "
-        f"{counters['catch_all_safe']} catch-all seguros, "
-        f"{counters['catch_all_unverified']} catch-all descartados, "
-        f"{counters['invalid']} inválidos, "
-        f"{counters['risky']} arriscados "
-        f"({counters['cache_hits']} do cache)."
+        "Verification complete: "
+        f"{counters['verified']} valid, "
+        f"{counters['catch_all_safe']} catch-all safe, "
+        f"{counters['catch_all_unverified']} catch-all skipped, "
+        f"{counters['invalid']} invalid, "
+        f"{counters['risky']} risky "
+        f"({counters['cache_hits']} from cache)."
     )
