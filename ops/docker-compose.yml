@@ -32,6 +32,9 @@ services:
     env_file:
       - path: .env
         required: false
+    networks:
+      - default
+      - cloudflare-tunnel
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-datazo}:${POSTGRES_PASSWORD:-datazo_change_me}@db:5432/${POSTGRES_DB:-datazo_ops}
       TEST_DATABASE_URL: postgresql://${POSTGRES_USER:-datazo}:${POSTGRES_PASSWORD:-datazo_change_me}@db:5432/datazo_ops_test
@@ -80,3 +83,7 @@ services:
 
 volumes:
   pgdata:
+
+networks:
+  cloudflare-tunnel:
+    external: true
