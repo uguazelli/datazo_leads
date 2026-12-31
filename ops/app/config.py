@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_data_dir() -> str:
+    if Path("/app").exists() and os.access("/app", os.W_OK):
+        return "/app/data"
+    return str(Path(__file__).resolve().parent.parent / "data")
+
+
+def _default_output_dir() -> str:
+    if Path("/app").exists() and os.access("/app", os.W_OK):
+        return "/app/output"
+    return str(Path(__file__).resolve().parent.parent / "output")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    dry_run: bool = True
+    data_dir: str = _default_data_dir()
+    output_dir: str = _default_output_dir()
+    cache_ttl_days: int = 30
+
+    openrouter_api_key: str = ""
+    openrouter_model: str = "google/gemini-2.5-flash"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+
+    reoon_api_key: str = ""
+    reoon_mode: str = "power"
+    bounceban_api_key: str = ""
+
+    google_service_account_file: str = "/app/credentials/google-sa.json"
+
+    @property
+    def data_path(self) -> Path:
+        p = Path(self.data_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_path / "datazo_ops.db"
+
+    @property
+    def output_path(self) -> Path:
+        p = Path(self.output_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def sa_file_path(self) -> Path:
+        return Path(self.google_service_account_file)
+
+
+settings = Settings()
+
+
+def get_google_sa_email(sa_path: Path | None = None) -> str:
+    target = sa_path or settings.sa_file_path
+    if not target.is_file():
+        return ""
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        return str(data.get("client_email", "")).strip()
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+
+def get_integrations_status() -> dict[str, Any]:
+    sa_path = settings.sa_file_path
+    sa_exists = sa_path.is_file()
+    sa_email = get_google_sa_email(sa_path) if sa_exists else ""
+    return {
+        "openrouter": {
+            "configured": bool(settings.openrouter_api_key.strip()),
+            "model": settings.openrouter_model,
+            "base_url": settings.openrouter_base_url,
+        },
+        "reoon": {
+            "configured": bool(settings.reoon_api_key.strip()),
+            "mode": settings.reoon_mode,
+        },
+        "bounceban": {
+            "configured": bool(settings.bounceban_api_key.strip()),
+        },
+        "google_sheets": {
+            "configured": sa_exists and bool(sa_email),
+            "service_account_file": str(sa_path),
+            "client_email": sa_email,
+        },
+    }

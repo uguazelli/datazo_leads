@@ -1,0 +1,14 @@
+services:
+  datazo-ops:
+    build: .
+    container_name: datazo-ops
+    ports:
+      - "8084:8080"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data
+      - ./output:/app/output
+      - ./credentials:/app/credentials:ro
+    restart: unless-stopped

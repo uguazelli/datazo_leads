@@ -1,0 +1,21 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+
+# Separate nested git repo
+datazo-web/
+
+# Client lead data (PII)
+datazo-leads/*.csv
+
+# Datazo Ops secrets, runtime DB, credentials & exports
+ops/.env
+ops/data/
+ops/credentials/
+ops/output/
+ops/.venv/
+ops/__pycache__/
+ops/**/__pycache__/
+ops/.pytest_cache/
+**/__pycache__/
+*.pyc
