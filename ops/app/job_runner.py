@@ -156,7 +156,7 @@ class JobManager:
 
     def start(self, batch_id: int, step: str, coro_factory: StepCoroutine) -> dict[str, Any]:
         if self.is_running(batch_id):
-            raise RuntimeError("Já existe uma etapa em execução neste pedido.")
+            raise RuntimeError("A step is already running for this batch.")
 
         with db_session() as conn:
             cur = conn.execute(
@@ -197,7 +197,7 @@ class JobManager:
                         )
                     await ctx._broadcast("finished", status="completed")
             except asyncio.CancelledError:
-                ctx._append_log("Execução cancelada pelo usuário.")
+                ctx._append_log("Run cancelled by operator.")
                 ctx._persist("cancelled", finished=True)
                 with db_session() as conn:
                     conn.execute(
@@ -208,7 +208,7 @@ class JobManager:
             except Exception as exc:
                 logger.exception("Job %s (step=%s) failed", job_id, step)
                 err = str(exc)
-                ctx._append_log(f"ERRO: {err}")
+                ctx._append_log(f"ERROR: {err}")
                 ctx._persist("failed", error_message=err, finished=True)
                 with db_session() as conn:
                     conn.execute(

@@ -2,6 +2,9 @@ const state = {
   health: null,
   batches: [],
   activeBatch: null,
+  activeStep: 1,
+  domFilter: 'all',
+  domQuery: '',
   compFilter: 'all',
   compQuery: '',
   leadFilter: 'delivered',
@@ -9,6 +12,16 @@ const state = {
   sse: null,
   replacePreviewText: '',
 };
+
+const COST_PER_ICP = 0.0005;
+const COST_PER_REOON = 0.001;
+const COST_PER_BOUNCEBAN = 0.008;
+
+function formatUsd(amount) {
+  if (!amount || amount <= 0) return '$0.00';
+  if (amount < 0.01) return '<$0.01';
+  return `$${amount.toFixed(2)}`;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -22,13 +35,15 @@ function esc(value) {
 }
 
 let toastTimer = null;
-function toast(msg, isError = false) {
+function toast(message, isError = false) {
   const el = $('toast');
-  el.textContent = msg;
-  el.classList.toggle('error', isError);
-  el.classList.remove('hidden');
+  el.textContent = message;
+  el.classList.toggle('is-error', isError);
+  el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 3800);
+  toastTimer = setTimeout(() => {
+    el.hidden = true;
+  }, 4000);
 }
 
 async function api(url, opts = {}) {
@@ -37,7 +52,7 @@ async function api(url, opts = {}) {
     ...opts,
   });
   if (!res.ok) {
-    let detail = `HTTP error ${res.status}`;
+    let detail = `Request failed (${res.status})`;
     try {
       const data = await res.json();
       if (data.detail) detail = data.detail;
@@ -47,29 +62,163 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
+/* ---------------------------------------------------------------------------
+ * Progressive enhancement: native <dialog> light-dismiss & [popover="hint"]
+ * --------------------------------------------------------------------------- */
+function setupModernOverlays() {
+  // Light-dismiss fallback for browsers without closedby="any" (e.g., Safari)
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = outside(e, dialog);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && outside(e, dialog)) dialog.close();
+      });
+    }
+  }
+
+  // Fallback for popover="hint" (switch toggletips to "auto" on open when unsupported)
+  const probe = document.createElement('div');
+  probe.setAttribute('popover', 'hint');
+  if (probe.popover !== 'hint') {
+    document.addEventListener(
+      'beforetoggle',
+      ({ target, newState }) => {
+        if (
+          newState === 'open' &&
+          target.getAttribute('popover') === 'hint' &&
+          document.querySelector(`[popovertarget="${CSS.escape(target.id)}"]`)
+        ) {
+          target.setAttribute('popover', 'auto');
+        }
+      },
+      true
+    );
+  }
+
+  // Viewport-aware positioning for top-layer toggletips so they never clip inside tables
+  const positionTip = (trigger, tip) => {
+    const rect = trigger.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    const margin = 10;
+    let top = rect.top - tipRect.height - 8;
+    if (top < margin) top = rect.bottom + 8;
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - tipRect.width - margin));
+    tip.style.top = `${Math.round(top)}px`;
+    tip.style.left = `${Math.round(left)}px`;
+  };
+
+  document.addEventListener(
+    'toggle',
+    (e) => {
+      const tip = e.target;
+      if (!(tip instanceof HTMLElement) || !tip.classList.contains('tip-pop')) return;
+      if (e.newState === 'open') {
+        const trigger = document.querySelector(`[data-tip-for="${CSS.escape(tip.id)}"]`);
+        if (trigger) positionTip(trigger, tip);
+      }
+    },
+    true
+  );
+
+  // Hover convenience for pointer users alongside click/tap
+  document.addEventListener('pointerenter', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
+    if (!btn) return;
+    const tip = document.getElementById(btn.dataset.tipFor || '');
+    if (tip && typeof tip.showPopover === 'function' && !tip.matches(':popover-open')) {
+      try {
+        tip.showPopover();
+        positionTip(btn, tip);
+      } catch (_) {}
+    }
+  }, true);
+
+  document.addEventListener('pointerleave', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
+    if (!btn) return;
+    const tip = document.getElementById(btn.dataset.tipFor || '');
+    if (tip && typeof tip.hidePopover === 'function' && tip.matches(':popover-open')) {
+      try {
+        tip.hidePopover();
+      } catch (_) {}
+    }
+  }, true);
+}
+
+/* ---------------------------------------------------------------------------
+ * Step navigation & completion calculation
+ * --------------------------------------------------------------------------- */
+function computeStepCompletion(stats) {
+  if (!stats) return {};
+  return {
+    1: stats.raw_rows > 0,
+    2: stats.unique_domains > 0 && stats.domains_pending === 0,
+    3: stats.domains_alive > 0 && stats.icp_pending === 0,
+    4: stats.icp_approved > 0 && (stats.estimated_credits?.mv_calls ?? 0) === 0 && (stats.emails_verified + stats.emails_catch_all_safe + stats.emails_invalid + stats.emails_risky + stats.emails_catch_all_unverified) > 0,
+    5: stats.delivered > 0,
+    6: stats.bounced > 0,
+  };
+}
+
+function computeRecommendedStep(stats) {
+  if (!stats || stats.raw_rows === 0) return 1;
+  if (stats.domains_pending > 0) return 2;
+  if (stats.domains_alive > 0 && stats.icp_approved === 0 && stats.icp_pending > 0) return 3;
+  if (stats.icp_pending > 0) return 3;
+  if ((stats.emails_verified + stats.emails_catch_all_safe) === 0 && stats.icp_approved > 0) return 4;
+  if (stats.delivered === 0 && (stats.emails_verified + stats.emails_catch_all_safe) > 0) return 5;
+  return 5;
+}
+
+function setActiveStep(stepNum) {
+  state.activeStep = Number(stepNum);
+  for (let i = 1; i <= 6; i += 1) {
+    const tab = $(`tab-step-${i}`);
+    const panel = $(`panel-step-${i}`);
+    const selected = i === state.activeStep;
+    tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+    panel.hidden = !selected;
+  }
+  if (state.activeBatch) {
+    if (state.activeStep === 2) loadDomains();
+    if (state.activeStep === 3) loadCompanies();
+    if (state.activeStep === 5) loadLeads();
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Health, mode toggle & Settings dialog
+ * --------------------------------------------------------------------------- */
 function updateDryRunUI(enabled) {
   const btn = $('dryRunToggle');
-  const label = $('dryRunLabel');
   btn.classList.toggle('mode-dry', enabled);
   btn.classList.toggle('mode-live', !enabled);
-  label.textContent = enabled ? 'DRY-RUN (Simulated)' : 'LIVE (Real APIs)';
+  $('dryRunLabel').textContent = enabled ? 'Test mode (free)' : 'Live mode';
 }
 
 async function loadHealth() {
   state.health = await api('/api/health');
   updateDryRunUI(Boolean(state.health.dry_run));
-  renderSettingsModal();
+  renderSettingsDialog();
 }
 
-function renderSettingsModal() {
+function renderSettingsDialog() {
   if (!state.health) return;
   const i = state.health.integrations;
   const items = [
     { name: `OpenRouter (${i.openrouter.model})`, ok: i.openrouter.configured, hint: 'OPENROUTER_API_KEY' },
     { name: `Reoon Email Verifier (${i.reoon.mode})`, ok: i.reoon.configured, hint: 'REOON_API_KEY' },
-    { name: 'BounceBan (catch-all only)', ok: i.bounceban.configured, hint: 'BOUNCEBAN_API_KEY' },
+    { name: 'BounceBan (optional catch-all check)', ok: i.bounceban.configured, hint: 'BOUNCEBAN_API_KEY' },
     {
-      name: 'Google Sheets (Service Account)',
+      name: 'Google Sheets (optional)',
       ok: i.google_sheets.configured,
       hint: i.google_sheets.client_email || i.google_sheets.service_account_file,
     },
@@ -82,107 +231,196 @@ function renderSettingsModal() {
           <strong>${esc(it.name)}</strong>
           <div class="cell-sub mono">${esc(it.hint)}</div>
         </div>
-        <span class="tag ${it.ok ? 'tag-green' : 'tag-amber'}">${it.ok ? 'Configured' : 'Pending'}</span>
+        <span class="tag ${it.ok ? 'tag-green' : 'tag-amber'}">${it.ok ? 'Ready' : 'Not set'}</span>
       </div>`
     )
     .join('');
 
   const c = state.health.cache;
   $('cacheStatsGrid').innerHTML = `
-    <div class="cache-box"><strong>${c.domains_cached}</strong><span>Cached domains</span></div>
-    <div class="cache-box"><strong>${c.emails_cached}</strong><span>Cached emails</span></div>
-    <div class="cache-box"><strong>${c.emails_hard_bounced}</strong><span>Bounce blacklist</span></div>
+    <div class="cache-box"><strong>${c.domains_cached}</strong><span>Websites cached</span></div>
+    <div class="cache-box"><strong>${c.emails_cached}</strong><span>Emails cached</span></div>
+    <div class="cache-box"><strong>${c.emails_hard_bounced}</strong><span>Blocked bounces</span></div>
   `;
 
   const saHint = $('saEmailHint');
   if (i.google_sheets.client_email) {
-    saHint.classList.remove('hidden');
-    saHint.innerHTML = `Share the spreadsheet as <strong>Editor</strong> with: <code>${esc(i.google_sheets.client_email)}</code>`;
+    saHint.hidden = false;
+    saHint.innerHTML = `Share the spreadsheet as Editor with <code>${esc(i.google_sheets.client_email)}</code>`;
   } else {
-    saHint.classList.add('hidden');
+    saHint.hidden = true;
   }
 }
 
-async function loadBatches(selectId = null) {
+/* ---------------------------------------------------------------------------
+ * Batches
+ * --------------------------------------------------------------------------- */
+async function loadBatches(selectId = null, autoFocusStep = false) {
   state.batches = await api('/api/batches');
   renderBatchList();
   const targetId = selectId ?? state.activeBatch?.id ?? state.batches[0]?.id;
   if (targetId && state.batches.some((b) => b.id === targetId)) {
-    await selectBatch(targetId);
+    await selectBatch(targetId, autoFocusStep);
   } else if (state.batches.length === 0) {
     state.activeBatch = null;
-    $('emptyState').classList.remove('hidden');
-    $('workspace').classList.add('hidden');
+    $('emptyState').hidden = false;
+    $('workspace').hidden = true;
   }
 }
 
 function renderBatchList() {
   const el = $('batchList');
   if (!state.batches.length) {
-    el.innerHTML = '<div class="small-muted" style="padding:8px;">No batches yet.</div>';
+    el.innerHTML = '<div class="small-note" style="padding: 8px 4px;">No batches yet.</div>';
     return;
   }
   el.innerHTML = state.batches
     .map((b) => {
       const active = state.activeBatch?.id === b.id ? 'active' : '';
       const del = b.stats?.delivered ?? 0;
+      const doneStep = computeRecommendedStep(b.stats);
+      const statusText = b.is_running ? 'Running' : del > 0 ? `${del} ready` : `Step ${doneStep} of 6`;
       return `
         <button class="batch-item ${active}" data-id="${b.id}" type="button">
           <div class="batch-item-name">${esc(b.name)}</div>
           <div class="batch-item-meta">
-            <span>${del}/${b.target_count}</span>
-            <span>${b.is_running ? 'running...' : esc(b.status)}</span>
+            <span>${esc(statusText)}</span>
+            <span class="mono">Goal ${b.target_count}</span>
           </div>
         </button>`;
     })
     .join('');
 
   el.querySelectorAll('.batch-item').forEach((btn) => {
-    btn.addEventListener('click', () => selectBatch(Number(btn.dataset.id)));
+    btn.addEventListener('click', () => selectBatch(Number(btn.dataset.id), true));
   });
 }
 
-async function selectBatch(batchId) {
+async function selectBatch(batchId, autoFocusStep = false) {
   state.activeBatch = await api(`/api/batches/${batchId}`);
-  $('emptyState').classList.add('hidden');
-  $('workspace').classList.remove('hidden');
+  $('emptyState').hidden = true;
+  $('workspace').hidden = false;
   renderBatchList();
   renderWorkspace();
+  if (autoFocusStep) {
+    setActiveStep(computeRecommendedStep(state.activeBatch.stats));
+  } else {
+    setActiveStep(state.activeStep);
+  }
   connectSSE(batchId);
-  await Promise.all([loadCompanies(), loadLeads()]);
+  await Promise.all([loadDomains(), loadCompanies(), loadLeads()]);
 }
 
 function renderStats(stats) {
   if (!stats) return;
+  const done = computeStepCompletion(stats);
+
+  // Journey rail counts & checkmarks
+  $('railCount1').textContent = stats.raw_rows > 0 ? `${stats.active_leads} unique leads` : 'No file yet';
+  $('railCount2').textContent = stats.unique_domains > 0 ? `${stats.domains_alive}/${stats.unique_domains} live` : 'Waiting';
+  $('railCount3').textContent = stats.domains_alive > 0 ? `${stats.icp_approved} approved` : 'Waiting';
+  const totalSafe = stats.emails_verified + stats.emails_catch_all_safe;
+  $('railCount4').textContent = totalSafe > 0 ? `${totalSafe} valid` : stats.icp_approved > 0 ? `${stats.estimated_credits?.mv_calls ?? 0} to check` : 'Waiting';
+  $('railCount5').textContent = stats.delivered > 0 ? `${stats.delivered} ready` : totalSafe > 0 ? 'Ready to build' : 'Waiting';
+  $('railCount6').textContent = stats.bounced > 0 ? `${stats.bounced} replaced` : '0 reported';
+
+  for (let i = 1; i <= 6; i += 1) {
+    const stepBtn = $(`tab-step-${i}`);
+    const isDone = Boolean(done[i]);
+    stepBtn.classList.toggle('is-done', isDone);
+    stepBtn.querySelector('.step-circle').textContent = isDone ? '✓' : String(i);
+  }
+
+  // Cost badges & live remaining estimate
+  const est = stats.estimated_credits || {};
+  const icpCalls = est.icp_calls ?? 0;
+  const reoonCalls = est.mv_calls ?? 0;
+  const bbCalls = state.activeBatch?.use_bounceban ? (est.bb_calls ?? 0) : 0;
+  const icpCost = icpCalls * COST_PER_ICP;
+  const emailCost = reoonCalls * COST_PER_REOON + bbCalls * COST_PER_BOUNCEBAN;
+  const totalEst = icpCost + emailCost;
+
+  $('railCost3').textContent = icpCalls > 0 ? `Paid ~${formatUsd(icpCost)}` : 'Paid';
+  $('railCost4').textContent = (reoonCalls + bbCalls) > 0 ? `Paid ~${formatUsd(emailCost)}` : 'Paid';
+  $('batchCostEstimate').textContent = state.health?.dry_run
+    ? `Est. in Live mode: ~${formatUsd(totalEst)} (Test mode: $0)`
+    : `Est. remaining: ${totalEst > 0 ? '~' : ''}${formatUsd(totalEst)}`;
+
+  // Step 1
+  $('importStatsRow').hidden = stats.raw_rows === 0;
   $('statRaw').textContent = stats.raw_rows;
   $('statActive').textContent = stats.active_leads;
   $('statDups').textContent = stats.duplicates;
-  $('statDomAlive').textContent = stats.domains_alive;
+  $('statCompaniesInit').textContent = stats.unique_domains;
+  $('step1NextWrap').hidden = stats.raw_rows === 0;
+
+  // Step 2
   $('statDomTotal').textContent = stats.unique_domains;
+  $('statDomAlive').textContent = stats.domains_alive;
   $('statDomDead').textContent = stats.domains_dead;
+  $('statDomPending').textContent = stats.domains_pending;
+  $('runDomainsBtn').textContent = stats.domains_pending > 0 ? `Check ${stats.domains_pending} websites` : 'Check websites';
+  $('step2NextWrap').hidden = stats.domains_alive === 0;
+
+  // Step 3
   $('statIcpOk').textContent = stats.icp_approved;
   $('statIcpRej').textContent = stats.icp_rejected;
   $('statIcpPend').textContent = stats.icp_pending;
-  $('statEmailOk').textContent = stats.emails_verified + stats.emails_catch_all_safe;
+  $('statSampleCount').textContent = stats.sample_count;
+  $('runAllIcpBtn').textContent = stats.icp_pending > 0 ? `Qualify remaining (${stats.icp_pending})` : 'Qualify remaining';
+  $('step3NextWrap').hidden = stats.icp_approved === 0;
+
+  // Step 4
+  $('estReoon').textContent = stats.estimated_credits?.mv_calls ?? 0;
+  $('statEmailSafe').textContent = stats.emails_verified;
+  $('statEmailCaSafe').textContent = stats.emails_catch_all_safe;
   $('statCatchAll').textContent = stats.emails_catch_all_unverified;
-  $('statEmailBad').textContent = stats.emails_invalid + stats.emails_risky + stats.emails_hard_bounced;
-  $('estMv').textContent = stats.estimated_credits?.mv_calls ?? 0;
+  const badTotal = stats.emails_invalid + stats.emails_risky + stats.emails_hard_bounced;
+  $('statEmailBad').textContent = badTotal;
+  const barTotal = stats.emails_verified + stats.emails_catch_all_safe + stats.emails_catch_all_unverified + badTotal;
+  const bar = $('emailBreakdownBar');
+  if (barTotal > 0) {
+    bar.innerHTML = [
+      { cls: 'vb-safe', n: stats.emails_verified },
+      { cls: 'vb-ca-safe', n: stats.emails_catch_all_safe },
+      { cls: 'vb-ca-skip', n: stats.emails_catch_all_unverified },
+      { cls: 'vb-bad', n: badTotal },
+    ]
+      .filter((s) => s.n > 0)
+      .map((s) => `<span class="vb-seg ${s.cls}" style="width:${(s.n / barTotal) * 100}%"></span>`)
+      .join('');
+  } else {
+    bar.innerHTML = '';
+  }
+  $('step4NextWrap').hidden = totalSafe === 0;
+
+  // Step 5
   $('statDelivered').textContent = stats.delivered;
   $('statReserve').textContent = stats.reserve;
-  $('statBounced').textContent = stats.bounced;
 }
 
 function renderWorkspace() {
   const b = state.activeBatch;
   if (!b) return;
   $('wsTitle').textContent = b.name;
-  $('wsClientLabel').textContent = b.client_name ? `Client: ${b.client_name}` : `Goal: ${b.target_count} leads · max ${b.max_per_domain}/domain`;
-  $('bbBadge').textContent = b.use_bounceban ? 'Reoon + BB' : 'Reoon';
-  $('bbBadge').title = b.use_bounceban
-    ? 'Reoon checks all emails, then BounceBan verifies catch-all emails'
-    : 'Reoon only (catch-all emails are discarded)';
+  $('wsSummaryLine').textContent = `Goal ${b.target_count} leads, max ${b.max_per_domain} per company, BounceBan ${b.use_bounceban ? 'on' : 'off'}`;
 
-  // Config inputs
+  // Step 1 ICP preview
+  $('step1IcpPreview').textContent = b.icp_prompt
+    ? b.icp_prompt
+    : 'Not set yet. Add a short description in Batch settings before Step 3.';
+
+  // Step 3 inline ICP editor
+  $('inlineIcpPrompt').value = b.icp_prompt || '';
+  $('inlineNegIcp').value = b.negative_icp || '';
+
+  // Step 4 inline BounceBan switch
+  $('inlineBounceBan').checked = Boolean(b.use_bounceban);
+  $('bounceBanHintText').textContent = b.use_bounceban
+    ? 'Enabled. Catch-all emails from Reoon will be re-checked with BounceBan.'
+    : 'Currently off. Catch-all emails will be skipped to keep costs low.';
+
+  // Batch settings dialog inputs
   $('cfgName').value = b.name;
   $('cfgTarget').value = b.target_count;
   $('cfgMaxDomain').value = b.max_per_domain;
@@ -207,10 +445,12 @@ function renderWorkspace() {
   renderStats(b.stats);
   setRunButtonsDisabled(Boolean(b.is_running));
 
-  if (b.latest_job) {
-    renderJobBanner(b.latest_job, Boolean(b.is_running));
+  if (b.is_running && b.latest_job) {
+    renderJobBanner(b.latest_job, true);
+  } else if (b.latest_job && b.latest_job.status === 'failed') {
+    renderJobBanner(b.latest_job, false);
   } else {
-    $('jobBanner').classList.add('hidden');
+    $('jobBanner').hidden = true;
   }
 }
 
@@ -223,33 +463,35 @@ function setRunButtonsDisabled(disabled) {
 function renderJobBanner(job, isRunning) {
   if (!job) return;
   const banner = $('jobBanner');
-  banner.classList.remove('hidden');
+  banner.hidden = false;
   const labels = {
-    domains: 'Step 2: Checking domains',
-    icp_sample: 'Step 3: Classifying ICP sample',
-    icp_all: 'Step 3: Classifying full ICP',
-    verify_emails: 'Steps 6+7: Verifying emails',
-    allocate_signals: 'Steps 5b+8: Signals & Allocation',
+    domains: 'Checking websites',
+    icp_sample: 'Qualifying 25-company sample',
+    icp_all: 'Qualifying remaining companies',
+    verify_emails: 'Verifying emails',
+    allocate_signals: 'Building final list',
   };
-  const stepText = labels[job.step] || job.step;
-  const statusSuffix =
+  const label = labels[job.step] || job.step;
+  const suffix =
     job.status === 'running'
-      ? ' (running...)'
+      ? ''
       : job.status === 'completed'
-      ? ' — done'
+      ? ' complete'
       : job.status === 'cancelled'
-      ? ' — cancelled'
+      ? ' cancelled'
       : job.status === 'failed'
-      ? ' — failed'
+      ? ' failed'
       : '';
-  $('jobStepLabel').textContent = `${stepText}${statusSuffix}`;
+  $('jobStepLabel').textContent = `${label}${suffix}`;
   const total = Math.max(job.total || 0, 1);
-  const pct = job.total ? Math.min(100, Math.round((job.processed / total) * 100)) : isRunning ? 10 : 100;
+  const pct = job.total ? Math.min(100, Math.round((job.processed / total) * 100)) : isRunning ? 15 : 100;
   $('jobCounter').textContent = `${job.processed || 0} / ${job.total || 0}`;
   $('jobProgressBar').style.width = `${pct}%`;
+  $('jobProgressTrack').setAttribute('aria-valuenow', String(pct));
   const logs = job.logs || job.log_lines || [];
   $('jobLogBox').textContent = logs.join('\n');
-  $('cancelJobBtn').classList.toggle('hidden', !isRunning && job.status !== 'running');
+  $('cancelJobBtn').hidden = !isRunning && job.status !== 'running';
+  if (job.status === 'failed') $('jobLogDetails').open = true;
 }
 
 function connectSSE(batchId) {
@@ -269,7 +511,7 @@ function connectSSE(batchId) {
       }
       if (msg.type === 'snapshot') {
         setRunButtonsDisabled(Boolean(msg.is_running));
-        if (msg.latest_job) renderJobBanner(msg.latest_job, Boolean(msg.is_running));
+        if (msg.is_running && msg.latest_job) renderJobBanner(msg.latest_job, true);
         return;
       }
       if (msg.type === 'started' || msg.type === 'progress' || msg.type === 'log') {
@@ -277,13 +519,16 @@ function connectSSE(batchId) {
         renderJobBanner(msg, true);
       } else if (msg.type === 'finished') {
         setRunButtonsDisabled(false);
-        renderJobBanner(msg, false);
         if (msg.status === 'completed') {
-          toast('Step completed successfully!');
+          $('jobBanner').hidden = true;
+          toast('Done.');
         } else if (msg.status === 'failed') {
-          toast(`Step failed: ${msg.error_message || 'check the log'}`, true);
+          renderJobBanner(msg, false);
+          toast(msg.error_message || 'Step failed. Check the activity log.', true);
+        } else {
+          renderJobBanner(msg, false);
         }
-        await Promise.all([loadCompanies(), loadLeads(), refreshBatchListOnly()]);
+        await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly()]);
       }
     } catch (_) {}
   };
@@ -295,62 +540,95 @@ async function refreshBatchListOnly() {
   renderBatchList();
 }
 
+/* ---------------------------------------------------------------------------
+ * Step 2: Domains table
+ * --------------------------------------------------------------------------- */
+async function loadDomains() {
+  if (!state.activeBatch) return;
+  const params = new URLSearchParams();
+  if (state.domFilter !== 'all') params.set('domain_status', state.domFilter);
+  if (state.domQuery) params.set('q', state.domQuery);
+  const rows = await api(`/api/batches/${state.activeBatch.id}/companies?${params}`);
+  const tbody = $('domainsTbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No websites found. Import a CSV in Step 1 first.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows
+    .map((c) => {
+      const statusBadge =
+        c.domain_status === 'alive'
+          ? '<span class="tag tag-green">Live</span>'
+          : c.domain_status === 'pending'
+          ? '<span class="tag">Waiting</span>'
+          : `<span class="tag tag-red">${esc(c.domain_status === 'parked' ? 'Parked' : 'Offline')}</span>`;
+      const techs = (c.tech_stack || []).slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+      const jobsTag = c.has_open_jobs ? `<span class="tag tag-blue">${esc(c.jobs_snippet || 'Hiring')}</span>` : '';
+      return `
+        <tr>
+          <td>
+            <div class="cell-title">${esc(c.clean_company_name || c.domain)}</div>
+            <div class="cell-sub mono">${esc(c.domain)}</div>
+          </td>
+          <td>
+            ${statusBadge}
+            ${c.fail_reason ? `<div class="cell-sub" style="color:#B91C1C">${esc(c.fail_reason)}</div>` : ''}
+          </td>
+          <td>
+            <div class="tag-row">${jobsTag}${techs || '<span class="cell-sub">None detected yet</span>'}</div>
+          </td>
+          <td class="mono">${c.lead_count || 0}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
+/* ---------------------------------------------------------------------------
+ * Step 3: Companies & ICP review
+ * --------------------------------------------------------------------------- */
 async function loadCompanies() {
   if (!state.activeBatch) return;
   const params = new URLSearchParams();
+  params.set('domain_status', 'alive');
   if (state.compFilter === 'sample') params.set('sample_only', 'true');
   else if (state.compFilter === 'pending') params.set('icp_status', 'pending');
   else if (state.compFilter === 'approved') params.set('icp_status', 'approved_any');
   else if (state.compFilter === 'rejected') params.set('icp_status', 'rejected_any');
-  else if (state.compFilter === 'dead') params.set('domain_status', 'dead_or_parked');
   if (state.compQuery) params.set('q', state.compQuery);
 
   const rows = await api(`/api/batches/${state.activeBatch.id}/companies?${params}`);
   const tbody = $('companiesTbody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="cell-sub" style="padding:18px;text-align:center;">No companies match this filter.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No live companies match this filter.</td></tr>';
     return;
   }
 
   tbody.innerHTML = rows
     .map((c) => {
-      const domTag =
-        c.domain_status === 'alive'
-          ? '<span class="tag tag-green">Live</span>'
-          : c.domain_status === 'pending'
-          ? '<span class="tag">Pending</span>'
-          : `<span class="tag tag-red">${esc(c.domain_status)}</span>`;
-      const techs = (c.tech_stack || []).slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
-      const jobsTag = c.has_open_jobs ? `<span class="tag tag-blue">${esc(c.jobs_snippet || 'Jobs')}</span>` : '';
-
-      const icpTag =
+      const statusBadge =
         c.icp_status === 'approved' || c.icp_status === 'manual_approved'
-          ? `<span class="tag tag-green">${c.icp_status === 'manual_approved' ? 'Approved (manual)' : 'Approved'}</span>`
+          ? `<span class="tag tag-green">${c.icp_status === 'manual_approved' ? 'Approved (you)' : 'Approved'}</span>`
           : c.icp_status === 'rejected' || c.icp_status === 'manual_rejected'
-          ? `<span class="tag tag-red">${c.icp_status === 'manual_rejected' ? 'Rejected (manual)' : 'Rejected'}</span>`
-          : '<span class="tag tag-amber">Pending</span>';
+          ? `<span class="tag tag-red">${c.icp_status === 'manual_rejected' ? 'Rejected (you)' : 'Rejected'}</span>`
+          : '<span class="tag tag-amber">Waiting</span>';
 
       return `
         <tr>
           <td>
             <div class="cell-title">${esc(c.clean_company_name || c.domain)}</div>
             <div class="cell-sub mono">${esc(c.domain)}</div>
-            <div class="cell-sub">${esc(c.industry || '')} · ${c.lead_count || 0} leads</div>
+            ${c.industry ? `<div class="cell-sub">${esc(c.industry)}</div>` : ''}
           </td>
-          <td>
-            <div class="tag-row">${domTag}${jobsTag}${techs}</div>
-            ${c.fail_reason ? `<div class="cell-sub" style="color:#B91C1C;margin-top:4px;">${esc(c.fail_reason)}</div>` : ''}
-          </td>
-          <td class="cell-excerpt">
-            ${c.icp_reason ? `<div><strong>AI:</strong> ${esc(c.icp_reason)}</div>` : ''}
-            ${c.business_summary ? `<div class="cell-sub" style="margin-top:3px;">${esc(c.business_summary)}</div>` : `<div class="cell-sub">${esc((c.homepage_excerpt || '').slice(0, 140))}</div>`}
+          <td class="cell-reason">
+            ${c.icp_reason ? `<div>${esc(c.icp_reason)}</div>` : ''}
+            ${c.business_summary ? `<div class="cell-sub">${esc(c.business_summary)}</div>` : `<div class="cell-sub">${esc((c.homepage_excerpt || '').slice(0, 140))}</div>`}
           </td>
           <td class="mono">${c.icp_score != null ? `${c.icp_score}%` : '—'}</td>
-          <td>${icpTag}</td>
+          <td>${statusBadge}</td>
           <td>
             <div class="btn-row">
-              <button class="btn btn-sm btn-ghost comp-act" data-id="${c.id}" data-status="manual_approved" type="button" title="Manually approve this company">Approve</button>
-              <button class="btn btn-sm btn-ghost-danger comp-act" data-id="${c.id}" data-status="manual_rejected" type="button" title="Manually reject this company">Rej.</button>
+              <button class="btn btn-sm btn-quiet comp-act" data-id="${c.id}" data-status="manual_approved" type="button">Approve</button>
+              <button class="btn btn-sm btn-danger-quiet comp-act" data-id="${c.id}" data-status="manual_rejected" type="button">Reject</button>
             </div>
           </td>
         </tr>`;
@@ -373,6 +651,9 @@ async function loadCompanies() {
   });
 }
 
+/* ---------------------------------------------------------------------------
+ * Step 5: Leads table
+ * --------------------------------------------------------------------------- */
 async function loadLeads() {
   if (!state.activeBatch) return;
   const params = new URLSearchParams();
@@ -381,23 +662,28 @@ async function loadLeads() {
   const rows = await api(`/api/batches/${state.activeBatch.id}/leads?${params}`);
   const tbody = $('leadsTbody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="cell-sub" style="padding:18px;text-align:center;">No leads match this filter.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No leads in this view yet. Click "Build final list" above after verifying emails.</td></tr>';
     return;
   }
 
   const emailBadge = (st) => {
-    if (st === 'verified') return '<span class="tag tag-green" title="Confirmed deliverable (safe) by Reoon">Valid</span>';
-    if (st === 'catch_all_safe') return '<span class="tag tag-blue" title="Catch-all domain verified as deliverable by BounceBan">Catch-all safe</span>';
-    if (st === 'catch_all_unverified') return '<span class="tag tag-amber" title="Domain accepts any email — enable BounceBan in ICP Rules to verify">Catch-all</span>';
-    if (st === 'pending') return '<span class="tag">Pending</span>';
+    if (st === 'verified') return '<span class="tag tag-green">Valid</span>';
+    if (st === 'catch_all_safe') return '<span class="tag tag-blue">Catch-all safe</span>';
+    if (st === 'catch_all_unverified') return '<span class="tag tag-amber">Catch-all skipped</span>';
+    if (st === 'pending') return '<span class="tag">Waiting</span>';
+    if (st === 'hard_bounced') return '<span class="tag tag-red">Bounced</span>';
     return `<span class="tag tag-red">${esc(st)}</span>`;
   };
-  const delBadge = (st) => {
-    if (st === 'delivered') return '<span class="tag tag-green" title="Included in the final export to the client">Delivered</span>';
-    if (st === 'reserve') return '<span class="tag tag-blue" title="Backup pool used to replace hard bounces">Reserve</span>';
-    if (st === 'bounced') return '<span class="tag tag-red" title="Reported hard bounce (globally blacklisted)">Hard Bounce</span>';
-    if (st.startsWith('excluded_')) return `<span class="tag">${esc(st)}</span>`;
-    return `<span class="tag tag-amber">${esc(st)}</span>`;
+
+  const groupBadge = (st) => {
+    if (st === 'delivered') return '<span class="tag tag-green">Delivered</span>';
+    if (st === 'reserve') return '<span class="tag tag-blue">Reserve</span>';
+    if (st === 'bounced') return '<span class="tag tag-red">Bounced</span>';
+    if (st === 'excluded_dup') return '<span class="tag">Duplicate</span>';
+    if (st === 'excluded_domain') return '<span class="tag">Dead site</span>';
+    if (st === 'excluded_icp') return '<span class="tag">Off-ICP</span>';
+    if (st === 'excluded_email') return '<span class="tag">Bad email</span>';
+    return '<span class="tag">Candidate</span>';
   };
 
   tbody.innerHTML = rows
@@ -417,26 +703,26 @@ async function loadLeads() {
           <div class="cell-sub mono">${esc(l.domain)}</div>
         </td>
         <td>
-          <span class="signal-editable" data-id="${l.id}" data-signal="${esc(l.buying_signal || '')}" title="Click to edit this buying signal">
-            ${esc(l.buying_signal || 'Add signal...')}
-          </span>
-          <div class="cell-sub">${esc(l.signal_source || '')}</div>
+          <button type="button" class="signal-btn" data-id="${l.id}" data-signal="${esc(l.buying_signal || '')}">
+            ${esc(l.buying_signal || 'Add buying signal')}
+          </button>
+          ${l.signal_source ? `<div class="cell-sub">${esc(l.signal_source)}</div>` : ''}
         </td>
-        <td>${delBadge(l.delivery_status)}</td>
+        <td>${groupBadge(l.delivery_status)}</td>
       </tr>`
     )
     .join('');
 
-  tbody.querySelectorAll('.signal-editable').forEach((el) => {
-    el.addEventListener('click', async () => {
-      const next = prompt('Edit buying signal / context:', el.dataset.signal || '');
+  tbody.querySelectorAll('.signal-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const next = prompt('Edit buying signal:', btn.dataset.signal || '');
       if (next === null) return;
       try {
-        await api(`/api/leads/${el.dataset.id}`, {
+        await api(`/api/leads/${btn.dataset.id}`, {
           method: 'PATCH',
           body: JSON.stringify({ buying_signal: next }),
         });
-        toast('Signal updated.');
+        toast('Signal saved.');
         await loadLeads();
       } catch (err) {
         toast(err.message, true);
@@ -445,18 +731,21 @@ async function loadLeads() {
   });
 }
 
+/* ---------------------------------------------------------------------------
+ * Step 6: Replace bounces
+ * --------------------------------------------------------------------------- */
 function renderReplacePreview(data) {
   const sum = $('replaceSummary');
-  sum.classList.remove('hidden');
+  sum.hidden = false;
   sum.innerHTML =
-    `Emails read: <strong>${data.input_count}</strong> · Matched in Delivered: <strong>${data.matched_count}</strong> · ` +
-    `Replacements available in Reserve: <strong>${data.replacements_available}</strong>` +
-    (data.shortfall ? ` · <span style="color:#B91C1C;">Short by ${data.shortfall} backup lead(s)</span>` : '') +
-    (data.unmatched_emails?.length ? ` · ${data.unmatched_emails.length} not found in Delivered` : '');
+    `Emails read: <strong>${data.input_count}</strong>, matched in Delivered: <strong>${data.matched_count}</strong>, ` +
+    `backups available: <strong>${data.replacements_available}</strong>` +
+    (data.shortfall ? ` (<span style="color:#B91C1C">${data.shortfall} short in Reserve</span>)` : '') +
+    (data.unmatched_emails?.length ? `, ${data.unmatched_emails.length} not found in Delivered.` : '.');
 
   const tbody = $('replaceTbody');
   if (!data.pairs?.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="cell-sub" style="padding:14px;">No matching hard bounces found in this batch\'s Delivered leads.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">None of those emails matched a Delivered lead in this batch.</td></tr>';
     $('commitReplaceBtn').disabled = true;
     return;
   }
@@ -469,15 +758,21 @@ function renderReplacePreview(data) {
           <div class="mono" style="color:#B91C1C;font-size:12px;">${esc(p.bounced_email)}</div>
           <div class="cell-sub">${esc(p.bounced_name)}</div>
         </td>
-        <td>${esc(p.bounced_company)} <span class="cell-sub mono">(${esc(p.bounced_domain)})</span></td>
+        <td>
+          <div class="cell-title">${esc(p.bounced_company)}</div>
+          <div class="cell-sub mono">${esc(p.bounced_domain)}</div>
+        </td>
         <td>
           ${
             p.replacement_email
-              ? `<div class="mono" style="color:#166534;font-size:12px;">${esc(p.replacement_email)}</div><div class="cell-sub">${esc(p.replacement_name)} · ${esc(p.replacement_company)}</div>`
-              : '<span class="tag tag-red">No reserve lead available</span>'
+              ? `<div class="mono" style="color:#15803D;font-size:12px;">${esc(p.replacement_email)}</div><div class="cell-sub">${esc(p.replacement_name)}, ${esc(p.replacement_company)}</div>`
+              : '<span class="tag tag-red">No backup available</span>'
           }
         </td>
-        <td class="cell-sub">${esc(p.replacement_title || '—')}<br/>${esc(p.replacement_signal || '')}</td>
+        <td>
+          <div class="cell-sub">${esc(p.replacement_title || '—')}</div>
+          <div class="cell-sub">${esc(p.replacement_signal || '')}</div>
+        </td>
       </tr>`
     )
     .join('');
@@ -485,23 +780,55 @@ function renderReplacePreview(data) {
   $('commitReplaceBtn').disabled = false;
 }
 
-// ---------------------------------------------------------------------------
-// Wire events
-// ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
+ * File upload helper (click or drag-and-drop)
+ * --------------------------------------------------------------------------- */
+async function uploadCsvFile(file) {
+  if (!file || !state.activeBatch) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await api(`/api/batches/${state.activeBatch.id}/upload`, { method: 'POST', body: fd });
+    renderStats(res.stats);
+    toast(`Imported ${res.ingest.inserted_active} unique leads across ${res.ingest.companies_created} new companies.`);
+    await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly()]);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
 
+/* ---------------------------------------------------------------------------
+ * Boot & Event Wiring
+ * --------------------------------------------------------------------------- */
 document.addEventListener('DOMContentLoaded', async () => {
-  // Modals
-  $('newBatchBtn').addEventListener('click', () => $('newBatchModal').classList.remove('hidden'));
-  $('emptyNewBatchBtn').addEventListener('click', () => $('newBatchModal').classList.remove('hidden'));
+  setupModernOverlays();
+
+  // Open/close native dialogs
+  const openDialog = (id) => {
+    const dlg = $(id);
+    if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+  };
+  $('newBatchBtn').addEventListener('click', () => openDialog('newBatchDialog'));
+  $('emptyNewBatchBtn').addEventListener('click', () => openDialog('newBatchDialog'));
+  $('editRulesBtn').addEventListener('click', () => openDialog('editRulesDialog'));
+  $('step1EditIcpBtn').addEventListener('click', () => openDialog('editRulesDialog'));
   $('settingsBtn').addEventListener('click', async () => {
     await loadHealth();
-    $('settingsModal').classList.remove('hidden');
+    openDialog('settingsDialog');
   });
-  document.querySelectorAll('[data-close]').forEach((btn) => {
-    btn.addEventListener('click', () => $(btn.dataset.close).classList.add('hidden'));
+  document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+    btn.addEventListener('click', () => $(btn.dataset.closeDialog)?.close());
   });
 
-  // Dry-run toggle
+  // Journey rail navigation
+  for (let i = 1; i <= 6; i += 1) {
+    $(`tab-step-${i}`).addEventListener('click', () => setActiveStep(i));
+  }
+  document.querySelectorAll('.next-step-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setActiveStep(Number(btn.dataset.next)));
+  });
+
+  // Mode toggle
   $('dryRunToggle').addEventListener('click', async () => {
     try {
       const next = !state.health?.dry_run;
@@ -511,13 +838,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       state.health.dry_run = res.dry_run;
       updateDryRunUI(res.dry_run);
-      toast(res.dry_run ? 'DRY-RUN mode enabled (no API credits spent).' : 'LIVE mode enabled (real APIs will be called!).');
+      if (state.activeBatch?.stats) renderStats(state.activeBatch.stats);
+      toast(res.dry_run ? 'Test mode on (no API credits used).' : 'Live mode on. Real APIs will be called.');
     } catch (err) {
       toast(err.message, true);
     }
   });
 
-  // New Batch submit
+  // New batch submit
   $('newBatchForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -537,18 +865,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           use_bounceban: fd.get('use_bounceban') === 'on',
         }),
       });
-      $('newBatchModal').classList.add('hidden');
+      $('newBatchDialog').close();
       ev.target.reset();
-      await loadBatches(created.id);
-      toast('Batch created!');
+      await loadBatches(created.id, true);
+      toast('Batch created.');
     } catch (err) {
       toast(err.message, true);
     }
   });
 
-  // Config panel toggle & save
-  $('toggleConfigBtn').addEventListener('click', () => $('configPanel').classList.toggle('hidden'));
-  $('saveConfigBtn').addEventListener('click', async () => {
+  // Edit rules submit
+  $('editRulesForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
     if (!state.activeBatch) return;
     try {
       const titles = $('cfgTitles').value
@@ -570,6 +898,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }),
       });
       state.activeBatch = updated;
+      $('editRulesDialog').close();
       renderWorkspace();
       await refreshBatchListOnly();
       toast('Settings saved.');
@@ -578,9 +907,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  // Inline ICP save in Step 3
+  $('saveInlineIcpBtn').addEventListener('click', async () => {
+    if (!state.activeBatch) return;
+    try {
+      const updated = await api(`/api/batches/${state.activeBatch.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          icp_prompt: $('inlineIcpPrompt').value.trim(),
+          negative_icp: $('inlineNegIcp').value.trim(),
+        }),
+      });
+      state.activeBatch = updated;
+      renderWorkspace();
+      toast('Criteria saved.');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  // Inline BounceBan toggle in Step 4
+  $('inlineBounceBan').addEventListener('change', async (ev) => {
+    if (!state.activeBatch) return;
+    try {
+      const updated = await api(`/api/batches/${state.activeBatch.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ use_bounceban: ev.target.checked }),
+      });
+      state.activeBatch = updated;
+      renderWorkspace();
+      toast(ev.target.checked ? 'BounceBan enabled for catch-all emails.' : 'BounceBan turned off.');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  // Delete batch
   $('deleteBatchBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
-    if (!confirm(`Delete batch "${state.activeBatch.name}"?`)) return;
+    if (!confirm(`Delete "${state.activeBatch.name}"? This cannot be undone.`)) return;
     try {
       await api(`/api/batches/${state.activeBatch.id}`, { method: 'DELETE' });
       state.activeBatch = null;
@@ -591,22 +956,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Upload CSV / Sample
+  // CSV Upload & Drag/Drop
   $('csvUploadInput').addEventListener('change', async (ev) => {
     const file = ev.target.files?.[0];
-    if (!file || !state.activeBatch) return;
-    const fd = new FormData();
-    fd.append('file', file);
-    try {
-      const res = await api(`/api/batches/${state.activeBatch.id}/upload`, { method: 'POST', body: fd });
-      renderStats(res.stats);
-      toast(`Imported: ${res.ingest.inserted_active} unique leads, ${res.ingest.companies_created} new domains.`);
-      await Promise.all([loadCompanies(), loadLeads(), refreshBatchListOnly()]);
-    } catch (err) {
-      toast(err.message, true);
-    } finally {
-      ev.target.value = '';
-    }
+    await uploadCsvFile(file);
+    ev.target.value = '';
+  });
+
+  const dz = $('csvDropzone');
+  ['dragenter', 'dragover'].forEach((evt) => {
+    dz.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dz.classList.add('is-dragover');
+    });
+  });
+  ['dragleave', 'drop'].forEach((evt) => {
+    dz.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dz.classList.remove('is-dragover');
+    });
+  });
+  dz.addEventListener('drop', async (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) await uploadCsvFile(file);
   });
 
   $('loadSampleBtn').addEventListener('click', async () => {
@@ -614,8 +986,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/load-sample`, { method: 'POST' });
       renderStats(res.stats);
-      toast(`Sample CSV loaded: ${res.ingest.inserted_active} unique leads, ${res.ingest.companies_created} companies.`);
-      await Promise.all([loadCompanies(), loadLeads(), refreshBatchListOnly()]);
+      toast(`Loaded 60 sample rows (${res.ingest.inserted_active} unique leads).`);
+      await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly()]);
     } catch (err) {
       toast(err.message, true);
     }
@@ -625,8 +997,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('.run-step-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!state.activeBatch) return;
+      const step = btn.dataset.step;
+      if ((step === 'icp_sample' || step === 'icp_all') && !(state.activeBatch.icp_prompt || '').trim()) {
+        const det = $('inlineIcpDetails');
+        if (det) det.open = true;
+        $('inlineIcpPrompt')?.focus();
+        toast('Add a short ideal customer description first, then click Save criteria.', true);
+        return;
+      }
       try {
-        await api(`/api/batches/${state.activeBatch.id}/run/${btn.dataset.step}`, { method: 'POST' });
+        await api(`/api/batches/${state.activeBatch.id}/run/${step}`, { method: 'POST' });
         setRunButtonsDisabled(true);
       } catch (err) {
         toast(err.message, true);
@@ -639,63 +1019,40 @@ document.addEventListener('DOMContentLoaded', async () => {
     await api(`/api/batches/${state.activeBatch.id}/cancel`, { method: 'POST' });
   });
 
-  $('toggleLogBtn').addEventListener('click', () => {
-    const box = $('jobLogBox');
-    box.classList.toggle('hidden');
-    $('toggleLogBtn').textContent = box.classList.contains('hidden') ? 'Show log' : 'Hide log';
-  });
-
-  // Tabs
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
-      btn.classList.add('active');
-      $(`tab-${btn.dataset.tab}`).classList.add('active');
+  // Filters & search
+  const wireFilterGroup = (containerId, key, loader) => {
+    $(containerId).querySelectorAll('.pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $(containerId).querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        state[key] = btn.dataset.filter;
+        loader();
+      });
     });
-  });
-
-  // Company filters
-  $('compFilters').querySelectorAll('.pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      $('compFilters').querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
-      btn.classList.add('active');
-      state.compFilter = btn.dataset.filter;
-      loadCompanies();
+  };
+  const wireSearch = (inputId, key, loader) => {
+    let t = null;
+    $(inputId).addEventListener('input', (ev) => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        state[key] = ev.target.value.trim();
+        loader();
+      }, 180);
     });
-  });
-  let compSearchTimer = null;
-  $('compSearch').addEventListener('input', (ev) => {
-    clearTimeout(compSearchTimer);
-    compSearchTimer = setTimeout(() => {
-      state.compQuery = ev.target.value.trim();
-      loadCompanies();
-    }, 200);
-  });
+  };
 
-  // Lead filters
-  $('leadFilters').querySelectorAll('.pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      $('leadFilters').querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
-      btn.classList.add('active');
-      state.leadFilter = btn.dataset.filter;
-      loadLeads();
-    });
-  });
-  let leadSearchTimer = null;
-  $('leadSearch').addEventListener('input', (ev) => {
-    clearTimeout(leadSearchTimer);
-    leadSearchTimer = setTimeout(() => {
-      state.leadQuery = ev.target.value.trim();
-      loadLeads();
-    }, 200);
-  });
+  wireFilterGroup('domFilters', 'domFilter', loadDomains);
+  wireSearch('domSearch', 'domQuery', loadDomains);
+  wireFilterGroup('compFilters', 'compFilter', loadCompanies);
+  wireSearch('compSearch', 'compQuery', loadCompanies);
+  wireFilterGroup('leadFilters', 'leadFilter', loadLeads);
+  wireSearch('leadSearch', 'leadQuery', loadLeads);
 
-  // Save CSV directly to ops/output/
+  // Export CSV to ops/output/
   $('saveOutputCsvBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     const out = $('saveCsvResult');
-    out.classList.remove('hidden');
+    out.hidden = false;
     out.textContent = 'Saving...';
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/export/save-csv?scope=delivered`, {
@@ -709,11 +1066,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  $('saveReplCsvBtn').addEventListener('click', async () => {
+    if (!state.activeBatch) return;
+    try {
+      const res = await api(`/api/batches/${state.activeBatch.id}/export/save-csv?scope=replacements`, {
+        method: 'POST',
+      });
+      toast(res.message);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
   // Export Google Sheets
   $('sendSheetsBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     const out = $('sheetsResult');
-    out.classList.remove('hidden');
+    out.hidden = false;
     out.textContent = 'Sending...';
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/export/sheets`, {
@@ -735,11 +1104,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       mapping = JSON.parse($('expWebhookMapping').value || '{}');
     } catch (_) {
-      toast('Invalid field mapping JSON.', true);
+      toast('Field mapping must be valid JSON.', true);
       return;
     }
     const out = $('webhookResult');
-    out.classList.remove('hidden');
+    out.hidden = false;
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/export/webhook`, {
         method: 'POST',
@@ -764,12 +1133,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     ev.target.value = '';
   });
 
-  // Preview replacement
+  // Preview replacements
   $('previewReplaceBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     const raw = $('bounceInput').value.trim();
     if (!raw) {
-      toast('Paste at least one hard-bounced email.', true);
+      toast('Paste at least one bounced email address.', true);
       return;
     }
     try {
@@ -784,7 +1153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Commit replacement
+  // Confirm replacement
   $('commitReplaceBtn').addEventListener('click', async () => {
     if (!state.activeBatch || !state.replacePreviewText) return;
     try {
@@ -797,7 +1166,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       renderStats(res.stats);
       $('commitReplaceBtn').disabled = true;
-      toast(`Replacement confirmed! ${res.replacements_available} backup lead(s) promoted.`);
+      toast(`Replaced ${res.replacements_available} bounced lead(s).`);
       await Promise.all([loadLeads(), refreshBatchListOnly()]);
     } catch (err) {
       toast(err.message, true);
@@ -806,5 +1175,5 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Boot
   await loadHealth();
-  await loadBatches();
+  await loadBatches(null, true);
 });

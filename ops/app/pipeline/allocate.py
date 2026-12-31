@@ -25,7 +25,7 @@ def allocate_batch_leads(conn: sqlite3.Connection, batch_id: int) -> dict[str, i
         (batch_id,),
     ).fetchone()
     if batch is None:
-        raise ValueError(f"Pedido {batch_id} não encontrado.")
+        raise ValueError(f"Batch {batch_id} not found.")
 
     target_count = max(1, int(batch["target_count"]))
     max_per_domain = max(1, int(batch["max_per_domain"]))
@@ -154,14 +154,14 @@ def allocate_batch_leads(conn: sqlite3.Connection, batch_id: int) -> dict[str, i
 
 
 async def run_allocate_and_signals(ctx: JobContext) -> None:
-    await ctx.set_total(2, "Gerando sinais de compra e alocando entrega + pool de reserva...")
+    await ctx.set_total(2, "Building buying signals and allocating Delivered vs Reserve...")
     with db_session() as conn:
         signals_updated = enrich_signals_for_batch(conn, ctx.batch_id)
-    await ctx.advance(True, f"Sinais de compra atualizados em {signals_updated} leads válidos.")
+    await ctx.advance(True, f"Updated buying signals on {signals_updated} verified leads.")
 
     with db_session() as conn:
         res = allocate_batch_leads(conn, ctx.batch_id)
     await ctx.advance(
         True,
-        f"Alocação concluída: {res['delivered_total']} em Entrega, {res['reserve_total']} no Pool de Reserva.",
+        f"List ready: {res['delivered_total']} Delivered, {res['reserve_total']} in Reserve pool.",
     )

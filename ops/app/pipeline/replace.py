@@ -33,7 +33,7 @@ def _plan_replacements(
         (batch_id,),
     ).fetchone()
     if batch is None:
-        raise ValueError("Pedido não encontrado.")
+        raise ValueError("Batch not found.")
 
     max_per_domain = max(1, int(batch["max_per_domain"]))
 

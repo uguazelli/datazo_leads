@@ -168,12 +168,12 @@ def export_to_google_sheets(
 ) -> dict[str, Any]:
     batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
     if batch is None:
-        raise ValueError("Pedido não encontrado.")
+        raise ValueError("Batch not found.")
 
     target = sheet_url_or_id.strip() or (batch["sheet_url"] or "").strip()
     sheet_id = extract_sheet_id(target)
     if not sheet_id:
-        raise ValueError("URL ou ID do Google Sheets inválido.")
+        raise ValueError("Invalid Google Sheet URL or ID.")
 
     leads = fetch_export_leads(conn, batch_id, scope="delivered")
     stats = get_batch_stats(conn, batch_id)
@@ -189,13 +189,13 @@ def export_to_google_sheets(
             "tabs_updated": ["Approved Leads", "Summary & QA", "Replacement Log"],
             "rows_written": len(leads),
             "replacement_rows": len(repl_rows),
-            "message": f"[DRY-RUN] Simulou envio de {len(leads)} leads para a planilha {sheet_id}.",
+            "message": f"[Test mode] Simulated sending {len(leads)} leads to spreadsheet {sheet_id}.",
         }
 
     sa_path = settings.sa_file_path
     if not sa_path.is_file():
         raise RuntimeError(
-            f"Arquivo de credenciais Google Service Account não encontrado em {sa_path}."
+            f"Google Service Account file not found at {sa_path}."
         )
 
     import gspread
@@ -218,28 +218,28 @@ def export_to_google_sheets(
     # 2. Summary & QA tab
     ws_summary = _get_or_create_worksheet(sh, "Summary & QA", rows=40, cols=4)
     summary_values = [
-        ["Métrica", "Valor"],
-        ["Pedido", batch["name"]],
-        ["Atualizado em (UTC)", utc_now_iso()],
-        ["Meta de leads", batch["target_count"]],
-        ["Limite por domínio", batch["max_per_domain"]],
-        ["BounceBan em catch-all", "Sim" if batch["use_bounceban"] else "Não"],
-        ["Linhas brutas importadas", stats["raw_rows"]],
-        ["Leads únicos ativos", stats["active_leads"]],
-        ["Duplicados removidos", stats["duplicates"]],
-        ["Domínios únicos", stats["unique_domains"]],
-        ["Domínios ativos", stats["domains_alive"]],
-        ["Domínios mortos/estacionados", stats["domains_dead"]],
-        ["Empresas aprovadas (ICP)", stats["icp_approved"]],
-        ["Empresas rejeitadas (ICP)", stats["icp_rejected"]],
-        ["E-mails válidos", stats["emails_verified"]],
-        ["Catch-all seguros (BounceBan)", stats["emails_catch_all_safe"]],
-        ["Catch-all não verificados", stats["emails_catch_all_unverified"]],
-        ["E-mails inválidos", stats["emails_invalid"]],
-        ["Entregues", stats["delivered"]],
-        ["Pool de Reserva", stats["reserve"]],
-        ["Hard Bounces reportados", stats["bounced"]],
-        ["Reposições realizadas", stats["replacements_done"]],
+        ["Metric", "Value"],
+        ["Batch", batch["name"]],
+        ["Updated at (UTC)", utc_now_iso()],
+        ["Target leads", batch["target_count"]],
+        ["Max per domain", batch["max_per_domain"]],
+        ["BounceBan on catch-all", "Yes" if batch["use_bounceban"] else "No"],
+        ["Raw rows imported", stats["raw_rows"]],
+        ["Unique active leads", stats["active_leads"]],
+        ["Duplicates removed", stats["duplicates"]],
+        ["Unique domains", stats["unique_domains"]],
+        ["Live domains", stats["domains_alive"]],
+        ["Dead / parked domains", stats["domains_dead"]],
+        ["Companies approved (ICP)", stats["icp_approved"]],
+        ["Companies rejected (ICP)", stats["icp_rejected"]],
+        ["Valid emails", stats["emails_verified"]],
+        ["Catch-all safe (BounceBan)", stats["emails_catch_all_safe"]],
+        ["Catch-all skipped", stats["emails_catch_all_unverified"]],
+        ["Invalid emails", stats["emails_invalid"]],
+        ["Delivered", stats["delivered"]],
+        ["Reserve pool", stats["reserve"]],
+        ["Hard bounces reported", stats["bounced"]],
+        ["Replacements completed", stats["replacements_done"]],
     ]
     ws_summary.clear()
     ws_summary.update(range_name="A1", values=summary_values)
@@ -267,7 +267,7 @@ def export_to_google_sheets(
         "tabs_updated": ["Approved Leads", "Summary & QA", "Replacement Log"],
         "rows_written": len(leads),
         "replacement_rows": len(repl_rows),
-        "message": f"{len(leads)} leads enviados para o Google Sheets com sucesso.",
+        "message": f"Sent {len(leads)} leads to Google Sheets.",
     }
 
 
@@ -293,11 +293,11 @@ async def export_to_webhook(
 ) -> dict[str, Any]:
     batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
     if batch is None:
-        raise ValueError("Pedido não encontrado.")
+        raise ValueError("Batch not found.")
 
     target_url = (webhook_url or "").strip() or (batch["webhook_url"] or "").strip()
     if not target_url.startswith(("http://", "https://")):
-        raise ValueError("URL de Webhook inválida (precisa começar com http:// ou https://).")
+        raise ValueError("Invalid webhook URL (must start with http:// or https://).")
 
     stored_map: dict[str, str] = {}
     try:
@@ -332,17 +332,17 @@ async def export_to_webhook(
             "webhook_url": target_url,
             "total": len(mapped_records),
             "sample_payload": {**payload, "leads": mapped_records[:3]},
-            "message": f"[DRY-RUN] Simulou POST de {len(mapped_records)} leads para {target_url}.",
+            "message": f"[Test mode] Simulated POST of {len(mapped_records)} leads to {target_url}.",
         }
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
         resp = await client.post(target_url, json=payload)
         if resp.status_code >= 400:
-            raise RuntimeError(f"Webhook retornou HTTP {resp.status_code}: {resp.text[:240]}")
+            raise RuntimeError(f"Webhook returned HTTP {resp.status_code}: {resp.text[:240]}")
         return {
             "dry_run": False,
             "webhook_url": target_url,
             "http_status": resp.status_code,
             "total": len(mapped_records),
-            "message": f"{len(mapped_records)} leads enviados via Webhook (HTTP {resp.status_code}).",
+            "message": f"Sent {len(mapped_records)} leads to webhook (HTTP {resp.status_code}).",
         }

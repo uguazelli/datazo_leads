@@ -115,7 +115,7 @@ def ingest_apollo_csv(
 ) -> dict[str, Any]:
     batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
     if batch is None:
-        raise ValueError(f"Pedido {batch_id} não encontrado.")
+        raise ValueError(f"Batch {batch_id} not found.")
 
     try:
         target_titles = json.loads(batch["target_titles_json"] or "[]")
@@ -124,7 +124,7 @@ def ingest_apollo_csv(
 
     reader = csv.DictReader(io.StringIO(csv_text))
     if not reader.fieldnames:
-        raise ValueError("CSV vazio ou sem cabeçalho.")
+        raise ValueError("CSV file is empty or missing a header row.")
 
     col_map = _build_column_map(list(reader.fieldnames))
     used_cols = set(col_map.values())
