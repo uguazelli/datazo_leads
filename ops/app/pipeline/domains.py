@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -10,10 +9,11 @@ from urllib.parse import urljoin
 
 import dns.resolver
 import httpx
+import psycopg
 from bs4 import BeautifulSoup
 
 from app.config import settings
-from app.db import db_session, get_effective_dry_run, utc_now_iso
+from app.db import db_session, get_effective_dry_run, jsonb, utc_now
 from app.job_runner import JobContext
 
 _USER_AGENT = (
@@ -58,9 +58,12 @@ _TECH_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Amplitude", re.compile(r"cdn\.amplitude\.com", re.I)),
     ("Google Tag Manager", re.compile(r"googletagmanager\.com/gtm\.js", re.I)),
     ("Google Analytics", re.compile(r"google-analytics\.com|gtag\(", re.I)),
-    ("Google Ads", re.compile(r"googleadservices\.com|AW-\d+", re.I)),
+    ("Google Ads", re.compile(r"googleadservices\.com|AW-\d+|googleads\.g\.doubleclick\.net", re.I)),
     ("Meta Pixel", re.compile(r"connect\.facebook\.net|fbq\(", re.I)),
     ("LinkedIn Insight", re.compile(r"snap\.licdn\.com|_linkedin_partner_id", re.I)),
+    ("TikTok Pixel", re.compile(r"analytics\.tiktok\.com|ttq\.load", re.I)),
+    ("Microsoft Ads", re.compile(r"bat\.bing\.com", re.I)),
+    ("Reddit Pixel", re.compile(r"alb\.reddit\.com|rdt\(", re.I)),
     ("Hotjar", re.compile(r"static\.hotjar\.com", re.I)),
     ("Clarity", re.compile(r"clarity\.ms/tag", re.I)),
     ("Calendly", re.compile(r"assets\.calendly\.com|calendly\.com/", re.I)),
@@ -73,12 +76,15 @@ _TECH_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _ATS_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Greenhouse", re.compile(r"boards\.greenhouse\.io|greenhouse\.io/", re.I)),
+    ("Greenhouse", re.compile(r"(?:boards|job-boards)\.greenhouse\.io|greenhouse\.io/", re.I)),
     ("Lever", re.compile(r"jobs\.lever\.co|lever\.co/", re.I)),
     ("Ashby", re.compile(r"jobs\.ashbyhq\.com|ashbyhq\.com/", re.I)),
     ("Workable", re.compile(r"apply\.workable\.com|workable\.com/", re.I)),
     ("BambooHR", re.compile(r"bamboohr\.com/(?:careers|jobs)", re.I)),
     ("SmartRecruiters", re.compile(r"jobs\.smartrecruiters\.com", re.I)),
+    ("Recruitee", re.compile(r"\.recruitee\.com", re.I)),
+    ("Rippling", re.compile(r"ats\.rippling\.com", re.I)),
+    ("Personio", re.compile(r"\.jobs\.personio\.(?:de|com)", re.I)),
     ("Gupy", re.compile(r"\.gupy\.io", re.I)),
     ("Breezy HR", re.compile(r"\.breezy\.hr", re.I)),
 )
@@ -86,11 +92,11 @@ _ATS_SIGNATURES: tuple[tuple[str, re.Pattern[str]], ...] = (
 _CAREERS_HREF_RE = re.compile(r"(?:/careers|/jobs|/join-us|/work-with-us|/vagas|/trabalhe-conosco|carreiras)\b", re.I)
 
 
-def _is_cache_fresh(checked_at_iso: str, ttl_days: int) -> bool:
-    if not checked_at_iso:
+def _is_cache_fresh(checked_at: Any, ttl_days: int) -> bool:
+    if not checked_at:
         return False
     try:
-        dt = datetime.fromisoformat(checked_at_iso.replace("Z", "+00:00"))
+        dt = checked_at if isinstance(checked_at, datetime) else datetime.fromisoformat(str(checked_at).replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return datetime.now(timezone.utc) - dt < timedelta(days=ttl_days)
@@ -99,7 +105,6 @@ def _is_cache_fresh(checked_at_iso: str, ttl_days: int) -> bool:
 
 
 def _dns_lookup(domain: str) -> tuple[bool, str]:
-    """Blocking DNS lookup (run via asyncio.to_thread)."""
     resolver = dns.resolver.Resolver()
     resolver.timeout = 4.0
     resolver.lifetime = 4.0
@@ -136,7 +141,7 @@ def _dns_lookup(domain: str) -> tuple[bool, str]:
     return has_address, mx_provider
 
 
-def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tuple[list[str], str, int, str]:
+def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tuple[list[str], str, bool, str]:
     techs: list[str] = []
     for name, pattern in _TECH_SIGNATURES:
         if pattern.search(html):
@@ -145,13 +150,12 @@ def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tupl
         techs.append(mx_provider)
 
     careers_url = ""
-    has_open_jobs = 0
+    has_open_jobs = False
     jobs_snippet = ""
 
-    # First check known ATS boards
     for ats_name, pattern in _ATS_SIGNATURES:
         if pattern.search(html):
-            has_open_jobs = 1
+            has_open_jobs = True
             jobs_snippet = f"Hiring via {ats_name}"
             break
 
@@ -162,7 +166,7 @@ def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tupl
             abs_url = urljoin(base_url, href)
             if any(pat.search(abs_url) for _, pat in _ATS_SIGNATURES):
                 careers_url = abs_url
-                has_open_jobs = 1
+                has_open_jobs = True
                 if not jobs_snippet:
                     for ats_name, pat in _ATS_SIGNATURES:
                         if pat.search(abs_url):
@@ -177,7 +181,7 @@ def _detect_tech_and_careers(html: str, base_url: str, mx_provider: str) -> tupl
     except Exception:
         pass
 
-    return techs[:12], careers_url, has_open_jobs, jobs_snippet
+    return techs[:14], careers_url, has_open_jobs, jobs_snippet
 
 
 def _extract_page_text(html: str) -> tuple[str, str]:
@@ -206,32 +210,32 @@ def _simulate_domain(domain: str, company_name: str, industry: str) -> dict[str,
         return {
             "final_url": "",
             "http_status": 0,
-            "is_alive": 0,
-            "is_parked": 0,
-            "is_waf_protected": 0,
+            "is_alive": False,
+            "is_parked": False,
+            "is_waf_protected": False,
             "fail_reason": "DNS failed / site offline (simulated)",
             "page_title": "",
             "homepage_text": "",
-            "tech_stack_json": "[]",
+            "tech_stack_json": [],
             "mx_provider": "",
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
     if any(k in low for k in ("parked", "forsale", "domainstore")):
         return {
             "final_url": f"https://{domain}",
             "http_status": 200,
-            "is_alive": 0,
-            "is_parked": 1,
-            "is_waf_protected": 0,
+            "is_alive": False,
+            "is_parked": True,
+            "is_waf_protected": False,
             "fail_reason": "Parked / for-sale domain (simulated)",
             "page_title": "Domain is for sale",
             "homepage_text": "This domain is parked and available for purchase.",
-            "tech_stack_json": "[]",
+            "tech_stack_json": [],
             "mx_provider": "",
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
 
@@ -240,19 +244,20 @@ def _simulate_domain(domain: str, company_name: str, industry: str) -> dict[str,
         ["Salesforce", "Meta Pixel", "Google Ads", "Microsoft 365"],
         ["Klaviyo", "Shopify", "Meta Pixel", "Google Analytics"],
         ["Intercom", "Stripe", "Webflow", "Google Workspace"],
-        ["RD Station", "WordPress", "Google Ads", "Google Workspace"],
-        ["HubSpot", "LinkedIn Insight", "Next.js", "Microsoft 365"],
+        ["RD Station", "WordPress", "Google Ads", "TikTok Pixel", "Google Workspace"],
+        ["HubSpot", "LinkedIn Insight", "Google Ads", "Next.js", "Microsoft 365"],
     ]
     techs = tech_pool[h % len(tech_pool)]
     mx_provider = "Google Workspace" if "Google Workspace" in techs else "Microsoft 365"
 
+    slug = domain.split(".")[0]
     ats_choices = [
-        ("Greenhouse", f"https://boards.greenhouse.io/{domain.split('.')[0]}"),
-        ("Ashby", f"https://jobs.ashbyhq.com/{domain.split('.')[0]}"),
-        ("Lever", f"https://jobs.lever.co/{domain.split('.')[0]}"),
-        ("Gupy", f"https://{domain.split('.')[0]}.gupy.io"),
+        ("Greenhouse", f"https://boards.greenhouse.io/{slug}"),
+        ("Ashby", f"https://jobs.ashbyhq.com/{slug}"),
+        ("Lever", f"https://jobs.lever.co/{slug}"),
+        ("Gupy", f"https://{slug}.gupy.io"),
     ]
-    has_jobs = 1 if (h % 3 == 0) else 0
+    has_jobs = (h % 3 == 0)
     if has_jobs:
         ats_name, careers_url = ats_choices[h % len(ats_choices)]
         jobs_snippet = f"Hiring via {ats_name}"
@@ -271,13 +276,13 @@ def _simulate_domain(domain: str, company_name: str, industry: str) -> dict[str,
     return {
         "final_url": f"https://{domain}",
         "http_status": 200,
-        "is_alive": 1,
-        "is_parked": 0,
-        "is_waf_protected": 0,
+        "is_alive": True,
+        "is_parked": False,
+        "is_waf_protected": False,
         "fail_reason": "",
         "page_title": f"{name_label} | {ind_label}",
         "homepage_text": homepage_text,
-        "tech_stack_json": json.dumps(techs, ensure_ascii=False),
+        "tech_stack_json": techs,
         "mx_provider": mx_provider,
         "careers_url": careers_url,
         "has_open_jobs": has_jobs,
@@ -291,16 +296,16 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
         return {
             "final_url": "",
             "http_status": 0,
-            "is_alive": 0,
-            "is_parked": 0,
-            "is_waf_protected": 0,
+            "is_alive": False,
+            "is_parked": False,
+            "is_waf_protected": False,
             "fail_reason": "DNS lookup failed (no A/AAAA record)",
             "page_title": "",
             "homepage_text": "",
-            "tech_stack_json": "[]",
+            "tech_stack_json": [],
             "mx_provider": mx_provider,
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
 
@@ -319,16 +324,16 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
         return {
             "final_url": "",
             "http_status": 0,
-            "is_alive": 0,
-            "is_parked": 0,
-            "is_waf_protected": 0,
+            "is_alive": False,
+            "is_parked": False,
+            "is_waf_protected": False,
             "fail_reason": f"Site unreachable ({last_err or 'connection error'})",
             "page_title": "",
             "homepage_text": "",
-            "tech_stack_json": "[]",
+            "tech_stack_json": [],
             "mx_provider": mx_provider,
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
 
@@ -338,7 +343,6 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
     final_url = str(resp.url)
     html = resp.text or ""
 
-    # Treat WAF-protected 403/429 as alive so legitimate companies behind Cloudflare aren't dropped
     is_waf = status in (403, 429, 503) and (
         "cloudflare" in server_hdr
         or "cf-ray" in headers_low
@@ -352,16 +356,16 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
         return {
             "final_url": final_url,
             "http_status": status,
-            "is_alive": 1,
-            "is_parked": 0,
-            "is_waf_protected": 1,
+            "is_alive": True,
+            "is_parked": False,
+            "is_waf_protected": True,
             "fail_reason": "",
             "page_title": f"{domain} (WAF protected)",
             "homepage_text": "",
-            "tech_stack_json": json.dumps(techs, ensure_ascii=False),
+            "tech_stack_json": techs,
             "mx_provider": mx_provider,
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
 
@@ -369,38 +373,36 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
         return {
             "final_url": final_url,
             "http_status": status,
-            "is_alive": 0,
-            "is_parked": 0,
-            "is_waf_protected": 0,
+            "is_alive": False,
+            "is_parked": False,
+            "is_waf_protected": False,
             "fail_reason": f"HTTP {status}",
             "page_title": "",
             "homepage_text": "",
-            "tech_stack_json": "[]",
+            "tech_stack_json": [],
             "mx_provider": mx_provider,
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
 
     title, page_text = _extract_page_text(html)
     check_blob = f"{final_url} {title} {page_text}".lower()
-    is_parked = int(
-        any(sig in check_blob for sig in _PARKED_SIGNATURES) or len(page_text.strip()) < 35
-    )
+    is_parked = any(sig in check_blob for sig in _PARKED_SIGNATURES) or len(page_text.strip()) < 35
     if is_parked:
         return {
             "final_url": final_url,
             "http_status": status,
-            "is_alive": 0,
-            "is_parked": 1,
-            "is_waf_protected": 0,
+            "is_alive": False,
+            "is_parked": True,
+            "is_waf_protected": False,
             "fail_reason": "Parked, for-sale, or empty domain",
             "page_title": title,
             "homepage_text": page_text[:1000],
-            "tech_stack_json": "[]",
+            "tech_stack_json": [],
             "mx_provider": mx_provider,
             "careers_url": "",
-            "has_open_jobs": 0,
+            "has_open_jobs": False,
             "jobs_snippet": "",
         }
 
@@ -410,13 +412,13 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
     return {
         "final_url": final_url,
         "http_status": status,
-        "is_alive": 1,
-        "is_parked": 0,
-        "is_waf_protected": 0,
+        "is_alive": True,
+        "is_parked": False,
+        "is_waf_protected": False,
         "fail_reason": "",
         "page_title": title,
         "homepage_text": page_text,
-        "tech_stack_json": json.dumps(techs, ensure_ascii=False),
+        "tech_stack_json": techs,
         "mx_provider": mx_provider,
         "careers_url": careers_url,
         "has_open_jobs": has_open_jobs,
@@ -424,8 +426,17 @@ async def _check_domain_live(domain: str, client: httpx.AsyncClient) -> dict[str
     }
 
 
-def _apply_company_result(conn, company_id: int, domain: str, data: dict[str, Any], save_cache: bool) -> None:
-    now = utc_now_iso()
+def _apply_company_result(
+    conn: psycopg.Connection,
+    company_id: int,
+    domain: str,
+    data: dict[str, Any],
+    save_cache: bool,
+) -> None:
+    now = utc_now()
+    raw_techs = data.get("tech_stack_json", [])
+    techs_list = raw_techs if isinstance(raw_techs, list) else []
+
     if save_cache:
         conn.execute(
             """
@@ -433,45 +444,45 @@ def _apply_company_result(conn, company_id: int, domain: str, data: dict[str, An
                 domain, final_url, http_status, is_alive, is_parked, is_waf_protected,
                 fail_reason, page_title, homepage_text, tech_stack_json, mx_provider,
                 careers_url, has_open_jobs, jobs_snippet, checked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(domain) DO UPDATE SET
-                final_url = excluded.final_url,
-                http_status = excluded.http_status,
-                is_alive = excluded.is_alive,
-                is_parked = excluded.is_parked,
-                is_waf_protected = excluded.is_waf_protected,
-                fail_reason = excluded.fail_reason,
-                page_title = excluded.page_title,
-                homepage_text = excluded.homepage_text,
-                tech_stack_json = excluded.tech_stack_json,
-                mx_provider = excluded.mx_provider,
-                careers_url = excluded.careers_url,
-                has_open_jobs = excluded.has_open_jobs,
-                jobs_snippet = excluded.jobs_snippet,
-                checked_at = excluded.checked_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (domain) DO UPDATE SET
+                final_url = EXCLUDED.final_url,
+                http_status = EXCLUDED.http_status,
+                is_alive = EXCLUDED.is_alive,
+                is_parked = EXCLUDED.is_parked,
+                is_waf_protected = EXCLUDED.is_waf_protected,
+                fail_reason = EXCLUDED.fail_reason,
+                page_title = EXCLUDED.page_title,
+                homepage_text = EXCLUDED.homepage_text,
+                tech_stack_json = EXCLUDED.tech_stack_json,
+                mx_provider = EXCLUDED.mx_provider,
+                careers_url = EXCLUDED.careers_url,
+                has_open_jobs = EXCLUDED.has_open_jobs,
+                jobs_snippet = EXCLUDED.jobs_snippet,
+                checked_at = EXCLUDED.checked_at
             """,
             (
                 domain,
                 data.get("final_url", ""),
                 data.get("http_status"),
-                int(data.get("is_alive", 0)),
-                int(data.get("is_parked", 0)),
-                int(data.get("is_waf_protected", 0)),
+                bool(data.get("is_alive", False)),
+                bool(data.get("is_parked", False)),
+                bool(data.get("is_waf_protected", False)),
                 data.get("fail_reason", ""),
                 data.get("page_title", ""),
                 data.get("homepage_text", ""),
-                data.get("tech_stack_json", "[]"),
+                jsonb(techs_list),
                 data.get("mx_provider", ""),
                 data.get("careers_url", ""),
-                int(data.get("has_open_jobs", 0)),
+                bool(data.get("has_open_jobs", False)),
                 data.get("jobs_snippet", ""),
                 now,
             ),
         )
 
-    if int(data.get("is_alive", 0)) == 1:
+    if bool(data.get("is_alive", False)):
         domain_status = "alive"
-    elif int(data.get("is_parked", 0)) == 1:
+    elif bool(data.get("is_parked", False)):
         domain_status = "parked"
     else:
         domain_status = "dead"
@@ -480,20 +491,20 @@ def _apply_company_result(conn, company_id: int, domain: str, data: dict[str, An
     conn.execute(
         """
         UPDATE batch_companies
-        SET domain_status = ?, fail_reason = ?, page_title = ?, homepage_excerpt = ?,
-            tech_stack_json = ?, mx_provider = ?, careers_url = ?, has_open_jobs = ?,
-            jobs_snippet = ?, updated_at = ?
-        WHERE id = ?
+        SET domain_status = %s, fail_reason = %s, page_title = %s, homepage_excerpt = %s,
+            tech_stack_json = %s, mx_provider = %s, careers_url = %s, has_open_jobs = %s,
+            jobs_snippet = %s, updated_at = %s
+        WHERE id = %s
         """,
         (
             domain_status,
             data.get("fail_reason", ""),
             data.get("page_title", ""),
             excerpt,
-            data.get("tech_stack_json", "[]"),
+            jsonb(techs_list),
             data.get("mx_provider", ""),
             data.get("careers_url", ""),
-            int(data.get("has_open_jobs", 0)),
+            bool(data.get("has_open_jobs", False)),
             data.get("jobs_snippet", ""),
             now,
             company_id,
@@ -504,8 +515,8 @@ def _apply_company_result(conn, company_id: int, domain: str, data: dict[str, An
         conn.execute(
             """
             UPDATE leads
-            SET delivery_status = 'excluded_domain', updated_at = ?
-            WHERE company_id = ? AND dedup_status = 'active' AND delivery_status = 'candidate'
+            SET delivery_status = 'excluded_domain', updated_at = %s
+            WHERE company_id = %s AND dedup_status = 'active' AND delivery_status = 'candidate'
             """,
             (now, company_id),
         )
@@ -520,7 +531,7 @@ async def run_check_domains(ctx: JobContext) -> None:
                 """
                 SELECT id, domain, clean_company_name, industry
                 FROM batch_companies
-                WHERE batch_id = ? AND domain_status = 'pending'
+                WHERE batch_id = %s AND domain_status = 'pending'
                 ORDER BY id ASC
                 """,
                 (ctx.batch_id,),
@@ -560,7 +571,7 @@ async def run_check_domains(ctx: JobContext) -> None:
                 if not dry_run:
                     with db_session() as conn:
                         row = conn.execute(
-                            "SELECT * FROM domains_cache WHERE domain = ?", (domain,)
+                            "SELECT * FROM domains_cache WHERE domain = %s", (domain,)
                         ).fetchone()
                         if row and _is_cache_fresh(row["checked_at"], settings.cache_ttl_days):
                             cached_data = dict(row)
@@ -578,13 +589,11 @@ async def run_check_domains(ctx: JobContext) -> None:
                 if dry_run:
                     data = _simulate_domain(domain, comp["clean_company_name"], comp["industry"])
                     await asyncio.sleep(0.02)
-                    save_cache = True
                 else:
                     data = await _check_domain_live(domain, client)
-                    save_cache = True
 
                 with db_session() as conn:
-                    _apply_company_result(conn, comp_id, domain, data, save_cache=save_cache)
+                    _apply_company_result(conn, comp_id, domain, data, save_cache=True)
 
                 alive = bool(data.get("is_alive"))
                 detail = "live" if alive else (data.get("fail_reason") or "offline")

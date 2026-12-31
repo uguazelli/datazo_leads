@@ -2,22 +2,26 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
+import psycopg
 
 from app.config import settings
-from app.db import db_session, get_effective_dry_run, utc_now_iso
+from app.db import db_session, ensure_json, get_effective_dry_run, jsonb, utc_now
 from app.job_runner import JobContext
+from app.pipeline.client_memory import load_client_memory
 
 
-def _is_cache_fresh(verified_at_iso: str, ttl_days: int) -> bool:
-    if not verified_at_iso:
+def _is_cache_fresh(verified_at: Any, ttl_days: int) -> bool:
+    if not verified_at:
         return False
     try:
-        dt = datetime.fromisoformat(verified_at_iso.replace("Z", "+00:00"))
+        if isinstance(verified_at, datetime):
+            dt = verified_at
+        else:
+            dt = datetime.fromisoformat(str(verified_at).replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return datetime.now(timezone.utc) - dt < timedelta(days=ttl_days)
@@ -96,7 +100,7 @@ async def _call_reoon(client: httpx.AsyncClient, email: str) -> tuple[str, dict[
 async def _call_bounceban(client: httpx.AsyncClient, email: str) -> tuple[str, dict[str, Any]]:
     api_key = settings.bounceban_api_key.strip()
     if not api_key:
-        raise RuntimeError("BOUNCEBAN_API_KEY não configurada no .env.")
+        raise RuntimeError("BOUNCEBAN_API_KEY is not configured in .env.")
     headers = {"Authorization": api_key}
     resp = await client.get(
         "https://api.bounceban.com/v1/verify/single",
@@ -110,7 +114,6 @@ async def _call_bounceban(client: httpx.AsyncClient, email: str) -> tuple[str, d
     status = str(data.get("status") or "").lower()
     verify_id = data.get("id")
 
-    # Poll when BounceBan returns verifying/pending
     attempts = 0
     while status in ("verifying", "pending") and verify_id and attempts < 9:
         await asyncio.sleep(5)
@@ -130,27 +133,38 @@ async def _call_bounceban(client: httpx.AsyncClient, email: str) -> tuple[str, d
     return result, data
 
 
-def _select_buffer_candidates(conn, batch_id: int) -> tuple[list[dict[str, Any]], int, bool]:
+def _select_buffer_candidates(
+    conn: psycopg.Connection, batch_id: int
+) -> tuple[list[dict[str, Any]], int, bool]:
     batch = conn.execute(
-        "SELECT max_per_domain, verify_buffer, use_bounceban FROM batches WHERE id = ?",
+        "SELECT client_id, max_per_domain, verify_buffer, use_bounceban FROM batches WHERE id = %s",
         (batch_id,),
     ).fetchone()
     if batch is None:
         raise RuntimeError("Batch not found.")
 
-    buffer_limit = int(batch["max_per_domain"]) + int(batch["verify_buffer"])
+    max_per_domain = int(batch["max_per_domain"])
+    verify_buffer = int(batch["verify_buffer"])
+    buffer_limit = max_per_domain + verify_buffer
     use_bb = bool(batch["use_bounceban"])
+
+    memory = (
+        load_client_memory(conn, int(batch["client_id"]), exclude_batch_id=batch_id)
+        if batch["client_id"] is not None
+        else None
+    )
 
     rows = conn.execute(
         """
         SELECT l.id, l.email, l.domain, l.email_status, l.delivery_status, l.seniority_rank
         FROM leads l
         JOIN batch_companies c ON c.id = l.company_id
-        WHERE l.batch_id = ?
+        WHERE l.batch_id = %s
           AND l.dedup_status = 'active'
           AND l.email != ''
+          AND c.domain_status = 'alive'
           AND c.icp_status IN ('approved', 'manual_approved')
-          AND l.delivery_status NOT IN ('bounced')
+          AND l.delivery_status NOT IN ('bounced', 'excluded_client_history')
         ORDER BY l.domain ASC, l.seniority_rank ASC, l.id ASC
         """,
         (batch_id,),
@@ -160,11 +174,17 @@ def _select_buffer_candidates(conn, batch_id: int) -> tuple[list[dict[str, Any]]
     domain_counts: dict[str, int] = {}
     for r in rows:
         d = r["domain"] or "__nodomain__"
+        limit = buffer_limit
+        if memory is not None and d != "__nodomain__" and memory.dedup_company_mode == "cumulative_cap":
+            blocked, remaining, _ = memory.check_company(d, max_per_domain)
+            if blocked or remaining == 0:
+                continue
+            limit = remaining + verify_buffer
+
         cnt = domain_counts.get(d, 0)
-        if cnt >= buffer_limit:
+        if cnt >= limit:
             continue
         domain_counts[d] = cnt + 1
-        # Need Reoon OR BounceBan (if catch_all and use_bb enabled)
         if r["email_status"] == "pending":
             selected.append(dict(r))
         elif use_bb and r["email_status"] == "catch_all_unverified":
@@ -174,56 +194,56 @@ def _select_buffer_candidates(conn, batch_id: int) -> tuple[list[dict[str, Any]]
 
 
 def _upsert_email_cache(
-    conn,
+    conn: psycopg.Connection,
     email: str,
     mv_status: str,
     mv_raw: dict[str, Any],
     bb_status: str,
     bb_raw: dict[str, Any],
     final_status: str,
-    hard_bounced: int = 0,
+    hard_bounced: bool = False,
 ) -> None:
     conn.execute(
         """
         INSERT INTO email_cache (
             email, mv_status, mv_raw_json, bb_status, bb_raw_json,
             final_status, hard_bounced, verified_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(email) DO UPDATE SET
-            mv_status = COALESCE(NULLIF(excluded.mv_status, ''), email_cache.mv_status),
-            mv_raw_json = CASE WHEN excluded.mv_raw_json != '{}' THEN excluded.mv_raw_json ELSE email_cache.mv_raw_json END,
-            bb_status = COALESCE(NULLIF(excluded.bb_status, ''), email_cache.bb_status),
-            bb_raw_json = CASE WHEN excluded.bb_raw_json != '{}' THEN excluded.bb_raw_json ELSE email_cache.bb_raw_json END,
-            final_status = excluded.final_status,
-            hard_bounced = CASE WHEN email_cache.hard_bounced = 1 THEN 1 ELSE excluded.hard_bounced END,
-            verified_at = excluded.verified_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (email) DO UPDATE SET
+            mv_status = COALESCE(NULLIF(EXCLUDED.mv_status, ''), email_cache.mv_status),
+            mv_raw_json = CASE WHEN EXCLUDED.mv_raw_json != '{}'::jsonb THEN EXCLUDED.mv_raw_json ELSE email_cache.mv_raw_json END,
+            bb_status = COALESCE(NULLIF(EXCLUDED.bb_status, ''), email_cache.bb_status),
+            bb_raw_json = CASE WHEN EXCLUDED.bb_raw_json != '{}'::jsonb THEN EXCLUDED.bb_raw_json ELSE email_cache.bb_raw_json END,
+            final_status = EXCLUDED.final_status,
+            hard_bounced = CASE WHEN email_cache.hard_bounced = TRUE THEN TRUE ELSE EXCLUDED.hard_bounced END,
+            verified_at = EXCLUDED.verified_at
         """,
         (
             email,
             mv_status,
-            json.dumps(mv_raw, ensure_ascii=False),
+            jsonb(mv_raw),
             bb_status,
-            json.dumps(bb_raw, ensure_ascii=False),
+            jsonb(bb_raw),
             final_status,
             hard_bounced,
-            utc_now_iso(),
+            utc_now(),
         ),
     )
 
 
-def _apply_lead_email_status(conn, lead_id: int, final_status: str) -> None:
-    now = utc_now_iso()
+def _apply_lead_email_status(conn: psycopg.Connection, lead_id: int, final_status: str) -> None:
+    now = utc_now()
     if final_status in ("invalid", "risky", "hard_bounced", "catch_all_unverified"):
         conn.execute(
             """
             UPDATE leads
-            SET email_status = ?,
+            SET email_status = %s,
                 delivery_status = CASE
                     WHEN delivery_status IN ('candidate', 'reserve') THEN 'excluded_email'
                     ELSE delivery_status
                 END,
-                updated_at = ?
-            WHERE id = ?
+                updated_at = %s
+            WHERE id = %s
             """,
             (final_status, now, lead_id),
         )
@@ -231,13 +251,13 @@ def _apply_lead_email_status(conn, lead_id: int, final_status: str) -> None:
         conn.execute(
             """
             UPDATE leads
-            SET email_status = ?,
+            SET email_status = %s,
                 delivery_status = CASE
                     WHEN delivery_status = 'excluded_email' THEN 'candidate'
                     ELSE delivery_status
                 END,
-                updated_at = ?
-            WHERE id = ?
+                updated_at = %s
+            WHERE id = %s
             """,
             (final_status, now, lead_id),
         )
@@ -271,7 +291,14 @@ async def run_verify_emails(ctx: JobContext) -> None:
     )
 
     sem = asyncio.Semaphore(10)
-    counters = {"verified": 0, "catch_all_safe": 0, "catch_all_unverified": 0, "invalid": 0, "risky": 0, "cache_hits": 0}
+    counters = {
+        "verified": 0,
+        "catch_all_safe": 0,
+        "catch_all_unverified": 0,
+        "invalid": 0,
+        "risky": 0,
+        "cache_hits": 0,
+    }
 
     async with httpx.AsyncClient() as client:
 
@@ -288,13 +315,13 @@ async def run_verify_emails(ctx: JobContext) -> None:
                     cached_row = None
                     with db_session() as conn:
                         row = conn.execute(
-                            "SELECT * FROM email_cache WHERE email = ?", (email,)
+                            "SELECT * FROM email_cache WHERE email = %s", (email,)
                         ).fetchone()
                         if row:
                             cached_row = dict(row)
 
                     # Global hard bounce permanently blocks
-                    if cached_row and int(cached_row.get("hard_bounced") or 0) == 1:
+                    if cached_row and bool(cached_row.get("hard_bounced")):
                         with db_session() as conn:
                             _apply_lead_email_status(conn, lead_id, "hard_bounced")
                         counters["invalid"] += 1
@@ -303,16 +330,16 @@ async def run_verify_emails(ctx: JobContext) -> None:
                         return
 
                     fresh = bool(
-                        cached_row and _is_cache_fresh(cached_row.get("verified_at", ""), settings.cache_ttl_days)
+                        cached_row
+                        and _is_cache_fresh(cached_row.get("verified_at"), settings.cache_ttl_days)
                     )
 
-                    mv_status = cached_row.get("mv_status", "") if fresh else ""
-                    mv_raw = json.loads(cached_row.get("mv_raw_json") or "{}") if fresh else {}
-                    bb_status = cached_row.get("bb_status", "") if fresh else ""
-                    bb_raw = json.loads(cached_row.get("bb_raw_json") or "{}") if fresh else {}
+                    mv_status = str(cached_row.get("mv_status") or "") if fresh else ""
+                    mv_raw = ensure_json(cached_row.get("mv_raw_json"), {}) if fresh else {}
+                    bb_status = str(cached_row.get("bb_status") or "") if fresh else ""
+                    bb_raw = ensure_json(cached_row.get("bb_raw_json"), {}) if fresh else {}
                     used_cache = False
 
-                    # Step 6: Reoon Email Verifier
                     if not mv_status:
                         if dry_run:
                             mv_status, mv_raw = _simulate_reoon(email)
@@ -324,7 +351,6 @@ async def run_verify_emails(ctx: JobContext) -> None:
 
                     final_status = _map_reoon_result(mv_status)
 
-                    # Step 7: BounceBan ONLY for catch_all when enabled
                     if mv_status == "catch_all" and use_bb:
                         if not bb_status:
                             if dry_run:
@@ -347,7 +373,7 @@ async def run_verify_emails(ctx: JobContext) -> None:
                             bb_status=bb_status,
                             bb_raw=bb_raw,
                             final_status=final_status,
-                            hard_bounced=0,
+                            hard_bounced=False,
                         )
                         _apply_lead_email_status(conn, lead_id, final_status)
 

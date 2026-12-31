@@ -11,6 +11,7 @@ datazo-leads/*.csv
 # Datazo Ops secrets, runtime DB, credentials & exports
 ops/.env
 ops/data/
+ops/backups/
 ops/credentials/
 ops/output/
 ops/.venv/

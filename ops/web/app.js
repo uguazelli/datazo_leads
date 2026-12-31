@@ -1,5 +1,8 @@
 const state = {
   health: null,
+  clients: [],
+  editingClientId: null,
+  sidebarClientFilter: 'all',
   batches: [],
   activeBatch: null,
   activeStep: 1,
@@ -9,6 +12,8 @@ const state = {
   compQuery: '',
   leadFilter: 'delivered',
   leadQuery: '',
+  leadsById: {},
+  pickingSignalLeadId: null,
   sse: null,
   replacePreviewText: '',
 };
@@ -17,10 +22,46 @@ const COST_PER_ICP = 0.0005;
 const COST_PER_REOON = 0.001;
 const COST_PER_BOUNCEBAN = 0.008;
 
+const ICONS = {
+  check: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+  extLink: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+  briefcase: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
+  megaphone: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>',
+  trend: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
+  globe: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+  layers: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+  userCheck: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>',
+  shield: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+};
+
+const SIGNAL_CAT_META = {
+  'hiring-specific': { label: 'Hiring', cls: 'tag-blue', icon: ICONS.briefcase },
+  'active-ads': { label: 'Active ads', cls: 'tag-purple', icon: ICONS.megaphone },
+  'job-change': { label: 'Role change', cls: 'tag-teal', icon: ICONS.userCheck },
+  'funding': { label: 'Funding', cls: 'tag-green', icon: ICONS.trend },
+  'website-hook': { label: 'Website', cls: 'tag-amber', icon: ICONS.globe },
+  'paid-pixels': { label: 'Ad pixels', cls: 'tag-purple', icon: ICONS.megaphone },
+  'hiring': { label: 'Hiring', cls: 'tag-blue', icon: ICONS.briefcase },
+  'tech-ads': { label: 'Tech', cls: '', icon: ICONS.layers },
+  'context': { label: 'Context', cls: '', icon: '' },
+};
+
+const DEDUP_MODE_LABELS = {
+  exclude_company: 'Block delivered companies',
+  cumulative_cap: 'Cumulative cap across weeks',
+  person_only: 'Block delivered people only',
+};
+
 function formatUsd(amount) {
   if (!amount || amount <= 0) return '$0.00';
   if (amount < 0.01) return '<$0.01';
   return `$${amount.toFixed(2)}`;
+}
+
+function safeHttpUrl(url) {
+  const raw = String(url || '').trim();
+  return /^https?:\/\//i.test(raw) ? raw : '';
 }
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +87,35 @@ function toast(message, isError = false) {
   }, 4000);
 }
 
+/* Native <dialog> confirmation replacing browser confirm() */
+function confirmAction({ title, message, confirmLabel = 'Delete' }) {
+  return new Promise((resolve) => {
+    const dlg = $('confirmDialog');
+    $('confirmTitle').textContent = title;
+    $('confirmMessage').textContent = message;
+    $('confirmOkBtn').textContent = confirmLabel;
+
+    let resolved = false;
+    const finish = (val) => {
+      if (resolved) return;
+      resolved = true;
+      $('confirmOkBtn').removeEventListener('click', onOk);
+      $('confirmCancelBtn').removeEventListener('click', onCancel);
+      dlg.removeEventListener('close', onClose);
+      if (dlg.open) dlg.close();
+      resolve(val);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onClose = () => finish(false);
+
+    $('confirmOkBtn').addEventListener('click', onOk);
+    $('confirmCancelBtn').addEventListener('click', onCancel);
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+  });
+}
+
 async function api(url, opts = {}) {
   const res = await fetch(url, {
     headers: opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json', ...(opts.headers || {}) },
@@ -63,10 +133,9 @@ async function api(url, opts = {}) {
 }
 
 /* ---------------------------------------------------------------------------
- * Progressive enhancement: native <dialog> light-dismiss & [popover="hint"]
+ * Modern overlays: native <dialog> light-dismiss & [popover="hint"] positioning
  * --------------------------------------------------------------------------- */
 function setupModernOverlays() {
-  // Light-dismiss fallback for browsers without closedby="any" (e.g., Safari)
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     const outside = (e, dialog) => {
       const r = dialog.getBoundingClientRect();
@@ -83,7 +152,6 @@ function setupModernOverlays() {
     }
   }
 
-  // Fallback for popover="hint" (switch toggletips to "auto" on open when unsupported)
   const probe = document.createElement('div');
   probe.setAttribute('popover', 'hint');
   if (probe.popover !== 'hint') {
@@ -102,7 +170,6 @@ function setupModernOverlays() {
     );
   }
 
-  // Viewport-aware positioning for top-layer toggletips so they never clip inside tables
   const positionTip = (trigger, tip) => {
     const rect = trigger.getBoundingClientRect();
     const tipRect = tip.getBoundingClientRect();
@@ -128,33 +195,40 @@ function setupModernOverlays() {
     true
   );
 
-  // Hover convenience for pointer users alongside click/tap
-  document.addEventListener('pointerenter', (e) => {
-    const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
-    if (!btn) return;
-    const tip = document.getElementById(btn.dataset.tipFor || '');
-    if (tip && typeof tip.showPopover === 'function' && !tip.matches(':popover-open')) {
-      try {
-        tip.showPopover();
-        positionTip(btn, tip);
-      } catch (_) {}
-    }
-  }, true);
+  document.addEventListener(
+    'pointerenter',
+    (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
+      if (!btn) return;
+      const tip = document.getElementById(btn.dataset.tipFor || '');
+      if (tip && typeof tip.showPopover === 'function' && !tip.matches(':popover-open')) {
+        try {
+          tip.showPopover();
+          positionTip(btn, tip);
+        } catch (_) {}
+      }
+    },
+    true
+  );
 
-  document.addEventListener('pointerleave', (e) => {
-    const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
-    if (!btn) return;
-    const tip = document.getElementById(btn.dataset.tipFor || '');
-    if (tip && typeof tip.hidePopover === 'function' && tip.matches(':popover-open')) {
-      try {
-        tip.hidePopover();
-      } catch (_) {}
-    }
-  }, true);
+  document.addEventListener(
+    'pointerleave',
+    (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
+      if (!btn) return;
+      const tip = document.getElementById(btn.dataset.tipFor || '');
+      if (tip && typeof tip.hidePopover === 'function' && tip.matches(':popover-open')) {
+        try {
+          tip.hidePopover();
+        } catch (_) {}
+      }
+    },
+    true
+  );
 }
 
 /* ---------------------------------------------------------------------------
- * Step navigation & completion calculation
+ * Step navigation & roving-tabindex keyboard support
  * --------------------------------------------------------------------------- */
 function computeStepCompletion(stats) {
   if (!stats) return {};
@@ -162,7 +236,10 @@ function computeStepCompletion(stats) {
     1: stats.raw_rows > 0,
     2: stats.unique_domains > 0 && stats.domains_pending === 0,
     3: stats.domains_alive > 0 && stats.icp_pending === 0,
-    4: stats.icp_approved > 0 && (stats.estimated_credits?.mv_calls ?? 0) === 0 && (stats.emails_verified + stats.emails_catch_all_safe + stats.emails_invalid + stats.emails_risky + stats.emails_catch_all_unverified) > 0,
+    4:
+      stats.icp_approved > 0 &&
+      (stats.estimated_credits?.mv_calls ?? 0) === 0 &&
+      stats.emails_verified + stats.emails_catch_all_safe + stats.emails_invalid + stats.emails_risky + stats.emails_catch_all_unverified > 0,
     5: stats.delivered > 0,
     6: stats.bounced > 0,
   };
@@ -171,21 +248,21 @@ function computeStepCompletion(stats) {
 function computeRecommendedStep(stats) {
   if (!stats || stats.raw_rows === 0) return 1;
   if (stats.domains_pending > 0) return 2;
-  if (stats.domains_alive > 0 && stats.icp_approved === 0 && stats.icp_pending > 0) return 3;
-  if (stats.icp_pending > 0) return 3;
-  if ((stats.emails_verified + stats.emails_catch_all_safe) === 0 && stats.icp_approved > 0) return 4;
-  if (stats.delivered === 0 && (stats.emails_verified + stats.emails_catch_all_safe) > 0) return 5;
+  if (stats.domains_alive > 0 && stats.icp_pending > 0) return 3;
+  if (stats.emails_verified + stats.emails_catch_all_safe === 0 && stats.icp_approved > 0) return 4;
   return 5;
 }
 
-function setActiveStep(stepNum) {
+function setActiveStep(stepNum, focusTab = false) {
   state.activeStep = Number(stepNum);
   for (let i = 1; i <= 6; i += 1) {
     const tab = $(`tab-step-${i}`);
     const panel = $(`panel-step-${i}`);
     const selected = i === state.activeStep;
     tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+    tab.setAttribute('tabindex', selected ? '0' : '-1');
     panel.hidden = !selected;
+    if (selected && focusTab) tab.focus();
   }
   if (state.activeBatch) {
     if (state.activeStep === 2) loadDomains();
@@ -214,9 +291,13 @@ function renderSettingsDialog() {
   if (!state.health) return;
   const i = state.health.integrations;
   const items = [
+    { name: `Database (${i.database?.engine || 'postgresql'})`, ok: Boolean(i.database?.configured), hint: 'DATABASE_URL' },
+    { name: 'Basic Auth (VPS protection)', ok: Boolean(i.basic_auth?.enabled), hint: i.basic_auth?.enabled ? 'Enabled via BASIC_AUTH_USER' : 'Optional: set BASIC_AUTH_USER/PASSWORD' },
     { name: `OpenRouter (${i.openrouter.model})`, ok: i.openrouter.configured, hint: 'OPENROUTER_API_KEY' },
     { name: `Reoon Email Verifier (${i.reoon.mode})`, ok: i.reoon.configured, hint: 'REOON_API_KEY' },
     { name: 'BounceBan (optional catch-all check)', ok: i.bounceban.configured, hint: 'BOUNCEBAN_API_KEY' },
+    { name: 'SearchApi (optional Google Ads Transparency)', ok: Boolean(i.searchapi?.configured), hint: 'SEARCHAPI_API_KEY' },
+    { name: 'Meta Ad Library (optional active FB/IG ads)', ok: Boolean(i.meta_ad_library?.configured), hint: 'META_AD_LIBRARY_TOKEN' },
     {
       name: 'Google Sheets (optional)',
       ok: i.google_sheets.configured,
@@ -238,8 +319,9 @@ function renderSettingsDialog() {
 
   const c = state.health.cache;
   $('cacheStatsGrid').innerHTML = `
-    <div class="cache-box"><strong>${c.domains_cached}</strong><span>Websites cached</span></div>
-    <div class="cache-box"><strong>${c.emails_cached}</strong><span>Emails cached</span></div>
+    <div class="cache-box"><strong>${c.domains_cached}</strong><span>Websites (30d)</span></div>
+    <div class="cache-box"><strong>${c.company_signals_cached || 0}</strong><span>Signals (7d)</span></div>
+    <div class="cache-box"><strong>${c.emails_cached}</strong><span>Emails (30d)</span></div>
     <div class="cache-box"><strong>${c.emails_hard_bounced}</strong><span>Blocked bounces</span></div>
   `;
 
@@ -250,6 +332,172 @@ function renderSettingsDialog() {
   } else {
     saHint.hidden = true;
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * Clients & Retainer Memory
+ * --------------------------------------------------------------------------- */
+async function loadClients() {
+  state.clients = await api('/api/clients');
+  $('sidebarClientCount').textContent = String(state.clients.length);
+  populateClientSelects();
+  renderClientsList();
+}
+
+function populateClientSelects() {
+  const optionsHtml =
+    '<option value="">Standalone (no cross-week memory)</option>' +
+    state.clients
+      .map(
+        (c) =>
+          `<option value="${c.id}">${esc(c.name)} (${c.delivered_people_count} leads · ${c.delivered_companies_count} cos)</option>`
+      )
+      .join('');
+  if ($('nbClientSelect')) {
+    const prev = $('nbClientSelect').value;
+    $('nbClientSelect').innerHTML = optionsHtml;
+    if (prev) $('nbClientSelect').value = prev;
+  }
+  if ($('cfgClientSelect')) {
+    const prev = $('cfgClientSelect').value;
+    $('cfgClientSelect').innerHTML = optionsHtml;
+    if (state.activeBatch?.client_id) $('cfgClientSelect').value = String(state.activeBatch.client_id);
+    else if (prev) $('cfgClientSelect').value = prev;
+  }
+
+  const filterWrap = $('sidebarClientFilterWrap');
+  const filterSel = $('sidebarClientFilter');
+  if (filterWrap && filterSel) {
+    filterWrap.hidden = state.clients.length === 0;
+    const prev = state.sidebarClientFilter;
+    filterSel.innerHTML =
+      '<option value="all">All clients</option>' +
+      '<option value="standalone">Standalone batches</option>' +
+      state.clients.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+    filterSel.value = [...filterSel.options].some((o) => o.value === prev) ? prev : 'all';
+    state.sidebarClientFilter = filterSel.value;
+  }
+}
+
+function renderClientsList() {
+  const el = $('clientsList');
+  if (!el) return;
+  if (!state.clients.length) {
+    el.innerHTML = '<div class="empty-note">No clients yet. Create one to prevent repeating leads across weeks.</div>';
+    return;
+  }
+  el.innerHTML = state.clients
+    .map((c) => {
+      const active = state.editingClientId === c.id ? 'active' : '';
+      return `
+        <button type="button" class="client-item ${active}" data-cid="${c.id}">
+          <div class="client-item-name">${esc(c.name)}</div>
+          <div class="client-item-sub mono">${c.delivered_people_count} leads · ${c.delivered_companies_count} cos · ${esc((c.signal_language || 'en').toUpperCase())}</div>
+        </button>`;
+    })
+    .join('');
+
+  el.querySelectorAll('.client-item').forEach((btn) => {
+    btn.addEventListener('click', () => selectClientForEdit(Number(btn.dataset.cid)));
+  });
+}
+
+function resetClientForm() {
+  state.editingClientId = null;
+  $('clId').value = '';
+  $('clName').value = '';
+  $('clSignalLang').value = 'en';
+  $('clDedupMode').value = 'exclude_company';
+  $('clCooldown').value = '0';
+  $('clSignalKeywords').value = '';
+  $('clIcp').value = '';
+  $('clNegIcp').value = '';
+  $('clMaxDomain').value = '2';
+  $('clTitles').value = '';
+  $('clSheetUrl').value = '';
+  $('clBounceBan').checked = false;
+  $('deleteClientBtn').hidden = true;
+  $('clientMemorySection').hidden = true;
+  renderClientsList();
+}
+
+async function selectClientForEdit(clientId) {
+  const c = state.clients.find((x) => x.id === clientId);
+  if (!c) return;
+  state.editingClientId = c.id;
+  $('clId').value = String(c.id);
+  $('clName').value = c.name || '';
+  $('clSignalLang').value = c.signal_language || 'en';
+  $('clDedupMode').value = c.dedup_company_mode || 'exclude_company';
+  $('clCooldown').value = String(c.company_cooldown_days ?? 0);
+  $('clSignalKeywords').value = c.signal_keywords || '';
+  $('clIcp').value = c.default_icp_prompt || '';
+  $('clNegIcp').value = c.default_negative_icp || '';
+  $('clMaxDomain').value = String(c.default_max_per_domain ?? 2);
+  $('clTitles').value = c.default_target_titles || '';
+  $('clSheetUrl').value = c.default_sheet_url || '';
+  $('clBounceBan').checked = Boolean(c.default_use_bounceban);
+  $('deleteClientBtn').hidden = false;
+  $('clientMemorySection').hidden = false;
+  $('clMemCounts').textContent = `${c.delivered_people_count} people · ${c.delivered_companies_count} companies · ${c.batches_count} batches`;
+  renderClientsList();
+  await loadClientHistory(c.id);
+}
+
+async function loadClientHistory(clientId) {
+  const q = $('clHistorySearch')?.value.trim() || '';
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  const rows = await api(`/api/clients/${clientId}/history?${params}`);
+  const tbody = $('clHistoryTbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No delivered leads or suppressions recorded yet</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows
+    .map(
+      (r) => `
+      <tr>
+        <td>
+          <div class="mono cell-mono-sm">${esc(r.email || r.linkedin_url || '—')}</div>
+          ${r.clean_company ? `<div class="cell-sub">${esc(r.clean_company)}</div>` : ''}
+        </td>
+        <td class="mono cell-mono-sm">${esc(r.domain || '—')}</td>
+        <td>
+          <span class="tag ${r.entry_type === 'manual_suppression' ? 'tag-amber' : 'tag-green'}">${r.entry_type === 'manual_suppression' ? 'Manual' : 'Delivered'}</span>
+          <div class="cell-sub">${esc(r.source_batch_name || '')} ${r.delivered_at ? `(${esc(r.delivered_at.slice(0, 10))})` : ''}</div>
+        </td>
+        <td class="col-tight">
+          <button type="button" class="btn btn-sm btn-danger-quiet cl-hist-del" data-eid="${r.id}">Remove</button>
+        </td>
+      </tr>`
+    )
+    .join('');
+
+  tbody.querySelectorAll('.cl-hist-del').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/clients/${clientId}/history/${btn.dataset.eid}`, { method: 'DELETE' });
+        await loadClients();
+        await selectClientForEdit(clientId);
+        toast('Removed from client memory');
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+}
+
+function applyClientDefaultsToNewBatch(clientId) {
+  const c = state.clients.find((x) => x.id === Number(clientId));
+  if (!c) return;
+  if (c.default_icp_prompt) $('nbIcp').value = c.default_icp_prompt;
+  if (c.default_negative_icp) $('nbNegIcp').value = c.default_negative_icp;
+  if (c.default_target_titles) $('nbTitles').value = c.default_target_titles;
+  if (c.default_max_per_domain) $('nbMaxDomain').value = String(c.default_max_per_domain);
+  if (c.default_sheet_url) $('nbSheetUrl').value = c.default_sheet_url;
+  $('nbBounceBan').checked = Boolean(c.default_use_bounceban);
+  $('nbSignalLang').value = c.signal_language || 'en';
 }
 
 /* ---------------------------------------------------------------------------
@@ -270,19 +518,32 @@ async function loadBatches(selectId = null, autoFocusStep = false) {
 
 function renderBatchList() {
   const el = $('batchList');
-  if (!state.batches.length) {
-    el.innerHTML = '<div class="small-note" style="padding: 8px 4px;">No batches yet.</div>';
+  const filtered = state.batches.filter((b) => {
+    if (state.sidebarClientFilter === 'all') return true;
+    if (state.sidebarClientFilter === 'standalone') return !b.client_id;
+    return String(b.client_id) === String(state.sidebarClientFilter);
+  });
+
+  $('batchCountLabel').textContent = String(filtered.length);
+
+  if (!filtered.length) {
+    el.innerHTML = `<div class="empty-note">${
+      state.batches.length ? 'No batches for this filter' : 'No batches yet'
+    }</div>`;
     return;
   }
-  el.innerHTML = state.batches
+
+  el.innerHTML = filtered
     .map((b) => {
-      const active = state.activeBatch?.id === b.id ? 'active' : '';
+      const isActive = state.activeBatch?.id === b.id;
       const del = b.stats?.delivered ?? 0;
       const doneStep = computeRecommendedStep(b.stats);
       const statusText = b.is_running ? 'Running' : del > 0 ? `${del} ready` : `Step ${doneStep} of 6`;
+      const clientSub = b.client_name ? `<div class="batch-item-client">${esc(b.client_name)}</div>` : '';
       return `
-        <button class="batch-item ${active}" data-id="${b.id}" type="button">
+        <button class="batch-item ${isActive ? 'active' : ''}" data-id="${b.id}" type="button" ${isActive ? 'aria-current="page"' : ''}>
           <div class="batch-item-name">${esc(b.name)}</div>
+          ${clientSub}
           <div class="batch-item-meta">
             <span>${esc(statusText)}</span>
             <span class="mono">Goal ${b.target_count}</span>
@@ -315,12 +576,11 @@ function renderStats(stats) {
   if (!stats) return;
   const done = computeStepCompletion(stats);
 
-  // Journey rail counts & checkmarks
-  $('railCount1').textContent = stats.raw_rows > 0 ? `${stats.active_leads} unique leads` : 'No file yet';
+  $('railCount1').textContent = stats.raw_rows > 0 ? `${stats.active_leads} kept` : 'No file yet';
   $('railCount2').textContent = stats.unique_domains > 0 ? `${stats.domains_alive}/${stats.unique_domains} live` : 'Waiting';
   $('railCount3').textContent = stats.domains_alive > 0 ? `${stats.icp_approved} approved` : 'Waiting';
   const totalSafe = stats.emails_verified + stats.emails_catch_all_safe;
-  $('railCount4').textContent = totalSafe > 0 ? `${totalSafe} valid` : stats.icp_approved > 0 ? `${stats.estimated_credits?.mv_calls ?? 0} to check` : 'Waiting';
+  $('railCount4').textContent = totalSafe > 0 ? `${totalSafe} valid` : stats.icp_approved > 0 ? `${stats.estimated_credits?.mv_calls ?? 0} pending` : 'Waiting';
   $('railCount5').textContent = stats.delivered > 0 ? `${stats.delivered} ready` : totalSafe > 0 ? 'Ready to build' : 'Waiting';
   $('railCount6').textContent = stats.bounced > 0 ? `${stats.bounced} replaced` : '0 reported';
 
@@ -328,10 +588,10 @@ function renderStats(stats) {
     const stepBtn = $(`tab-step-${i}`);
     const isDone = Boolean(done[i]);
     stepBtn.classList.toggle('is-done', isDone);
-    stepBtn.querySelector('.step-circle').textContent = isDone ? '✓' : String(i);
+    const circle = stepBtn.querySelector('.step-circle');
+    circle.innerHTML = isDone ? ICONS.check : String(i);
   }
 
-  // Cost badges & live remaining estimate
   const est = stats.estimated_credits || {};
   const icpCalls = est.icp_calls ?? 0;
   const reoonCalls = est.mv_calls ?? 0;
@@ -340,8 +600,8 @@ function renderStats(stats) {
   const emailCost = reoonCalls * COST_PER_REOON + bbCalls * COST_PER_BOUNCEBAN;
   const totalEst = icpCost + emailCost;
 
-  $('railCost3').textContent = icpCalls > 0 ? `Paid ~${formatUsd(icpCost)}` : 'Paid';
-  $('railCost4').textContent = (reoonCalls + bbCalls) > 0 ? `Paid ~${formatUsd(emailCost)}` : 'Paid';
+  $('railCost3').textContent = icpCalls > 0 ? `~${formatUsd(icpCost)}` : 'Paid';
+  $('railCost4').textContent = reoonCalls + bbCalls > 0 ? `~${formatUsd(emailCost)}` : 'Paid';
   $('batchCostEstimate').textContent = state.health?.dry_run
     ? `Est. in Live mode: ~${formatUsd(totalEst)} (Test mode: $0)`
     : `Est. remaining: ${totalEst > 0 ? '~' : ''}${formatUsd(totalEst)}`;
@@ -350,7 +610,8 @@ function renderStats(stats) {
   $('importStatsRow').hidden = stats.raw_rows === 0;
   $('statRaw').textContent = stats.raw_rows;
   $('statActive').textContent = stats.active_leads;
-  $('statDups').textContent = stats.duplicates;
+  $('statDups').textContent = stats.duplicates_same_batch ?? stats.duplicates;
+  $('statClientSkipped').textContent = stats.client_history_skipped ?? 0;
   $('statCompaniesInit').textContent = stats.unique_domains;
   $('step1NextWrap').hidden = stats.raw_rows === 0;
 
@@ -403,35 +664,49 @@ function renderWorkspace() {
   const b = state.activeBatch;
   if (!b) return;
   $('wsTitle').textContent = b.name;
-  $('wsSummaryLine').textContent = `Goal ${b.target_count} leads, max ${b.max_per_domain} per company, BounceBan ${b.use_bounceban ? 'on' : 'off'}`;
 
-  // Step 1 ICP preview
+  const badge = $('wsClientBadge');
+  const memBanner = $('step1ClientMemoryBanner');
+  if (b.client_name) {
+    badge.hidden = false;
+    badge.innerHTML = `${ICONS.shield}<span>${esc(b.client_name)} · ${b.client_delivered_people || 0} leads / ${b.client_delivered_companies || 0} cos in memory</span>`;
+
+    memBanner.hidden = false;
+    const ruleLabel = DEDUP_MODE_LABELS[b.client_dedup_company_mode] || 'Block delivered companies';
+    const coolLabel = b.client_cooldown_days > 0 ? `${b.client_cooldown_days}d cooldown` : 'permanent';
+    $('step1ClientMemoryText').textContent = `Client memory active for ${b.client_name}: ${b.client_delivered_people || 0} leads and ${b.client_delivered_companies || 0} companies protected (${ruleLabel}, ${coolLabel})`;
+  } else {
+    badge.hidden = true;
+    memBanner.hidden = true;
+  }
+
+  const langLabel = (b.signal_language || 'en').toUpperCase();
+  $('wsSummaryLine').textContent = `Goal ${b.target_count} leads, max ${b.max_per_domain} per company, signals ${langLabel}, BounceBan ${b.use_bounceban ? 'on' : 'off'}`;
+
   $('step1IcpPreview').textContent = b.icp_prompt
     ? b.icp_prompt
     : 'Not set yet. Add a short description in Batch settings before Step 3.';
 
-  // Step 3 inline ICP editor
   $('inlineIcpPrompt').value = b.icp_prompt || '';
   $('inlineNegIcp').value = b.negative_icp || '';
 
-  // Step 4 inline BounceBan switch
   $('inlineBounceBan').checked = Boolean(b.use_bounceban);
   $('bounceBanHintText').textContent = b.use_bounceban
     ? 'Enabled. Catch-all emails from Reoon will be re-checked with BounceBan.'
     : 'Currently off. Catch-all emails will be skipped to keep costs low.';
 
-  // Batch settings dialog inputs
   $('cfgName').value = b.name;
+  if ($('cfgClientSelect')) $('cfgClientSelect').value = b.client_id ? String(b.client_id) : '';
   $('cfgTarget').value = b.target_count;
   $('cfgMaxDomain').value = b.max_per_domain;
   $('cfgBuffer').value = b.verify_buffer;
+  if ($('cfgSignalLang')) $('cfgSignalLang').value = b.signal_language || 'en';
   $('cfgIcp').value = b.icp_prompt || '';
   $('cfgNegIcp').value = b.negative_icp || '';
   $('cfgTitles').value = (b.target_titles || []).join(', ');
   $('cfgSheetUrl').value = b.sheet_url || '';
   $('cfgBounceBan').checked = Boolean(b.use_bounceban);
 
-  // Export links & fields
   $('dlDeliveredBtn').href = `/api/batches/${b.id}/export/csv?scope=delivered`;
   $('dlQaBtn').href = `/api/batches/${b.id}/export/csv?scope=qa_summary`;
   $('dlRejectedBtn').href = `/api/batches/${b.id}/export/csv?scope=rejected_audit`;
@@ -471,24 +746,27 @@ function renderJobBanner(job, isRunning) {
     icp_sample: 'Qualifying 25-company sample',
     icp_all: 'Qualifying remaining companies',
     verify_emails: 'Verifying emails',
-    allocate_signals: 'Building final list',
+    allocate_signals: 'Enriching live signals and building final list',
   };
   const label = labels[job.step] || job.step;
   const suffix =
     job.status === 'running'
       ? ''
       : job.status === 'completed'
-      ? ' complete'
+      ? ' — complete'
       : job.status === 'cancelled'
-      ? ' cancelled'
+      ? ' — cancelled'
       : job.status === 'failed'
-      ? ' failed'
+      ? ' — failed'
       : '';
   $('jobStepLabel').textContent = `${label}${suffix}`;
+  $('jobLiveDot').classList.toggle('is-active', isRunning || job.status === 'running');
+
   const total = Math.max(job.total || 0, 1);
-  const pct = job.total ? Math.min(100, Math.round((job.processed / total) * 100)) : isRunning ? 15 : 100;
+  const ratio = job.total ? Math.min(1, Math.max(0, job.processed / total)) : isRunning ? 0.15 : 1;
+  const pct = Math.round(ratio * 100);
   $('jobCounter').textContent = `${job.processed || 0} / ${job.total || 0}`;
-  $('jobProgressBar').style.width = `${pct}%`;
+  $('jobProgressBar').style.transform = `scaleX(${ratio})`;
   $('jobProgressTrack').setAttribute('aria-valuenow', String(pct));
   const logs = job.logs || job.log_lines || [];
   $('jobLogBox').textContent = logs.join('\n');
@@ -523,14 +801,18 @@ function connectSSE(batchId) {
         setRunButtonsDisabled(false);
         if (msg.status === 'completed') {
           $('jobBanner').hidden = true;
-          toast('Done.');
+          toast('Step completed');
         } else if (msg.status === 'failed') {
           renderJobBanner(msg, false);
           toast(msg.error_message || 'Step failed. Check the activity log.', true);
         } else {
           renderJobBanner(msg, false);
         }
-        await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly()]);
+        await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly(), loadClients()]);
+        if (state.activeBatch?.id === batchId) {
+          state.activeBatch = await api(`/api/batches/${batchId}`);
+          renderWorkspace();
+        }
       }
     } catch (_) {}
   };
@@ -553,7 +835,7 @@ async function loadDomains() {
   const rows = await api(`/api/batches/${state.activeBatch.id}/companies?${params}`);
   const tbody = $('domainsTbody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No websites found. Import a CSV in Step 1 first.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No websites match this filter</td></tr>';
     return;
   }
   tbody.innerHTML = rows
@@ -561,11 +843,14 @@ async function loadDomains() {
       const statusBadge =
         c.domain_status === 'alive'
           ? '<span class="tag tag-green">Live</span>'
+          : c.domain_status === 'skipped_client'
+          ? '<span class="tag tag-amber">Skipped (memory)</span>'
           : c.domain_status === 'pending'
           ? '<span class="tag">Waiting</span>'
           : `<span class="tag tag-red">${esc(c.domain_status === 'parked' ? 'Parked' : 'Offline')}</span>`;
       const techs = (c.tech_stack || []).slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
-      const jobsTag = c.has_open_jobs ? `<span class="tag tag-blue">${esc(c.jobs_snippet || 'Hiring')}</span>` : '';
+      const jobsTag = c.has_open_jobs ? `<span class="tag tag-blue">${ICONS.briefcase}<span>${esc(c.jobs_snippet || 'Hiring')}</span></span>` : '';
+      const reasonCls = c.domain_status === 'skipped_client' ? 'text-amber' : 'text-danger';
       return `
         <tr>
           <td>
@@ -574,12 +859,12 @@ async function loadDomains() {
           </td>
           <td>
             ${statusBadge}
-            ${c.fail_reason ? `<div class="cell-sub" style="color:#B91C1C">${esc(c.fail_reason)}</div>` : ''}
+            ${c.fail_reason ? `<div class="cell-sub ${reasonCls}">${esc(c.fail_reason)}</div>` : ''}
           </td>
           <td>
             <div class="tag-row">${jobsTag}${techs || '<span class="cell-sub">None detected yet</span>'}</div>
           </td>
-          <td class="mono">${c.lead_count || 0}</td>
+          <td class="mono col-num">${c.lead_count || 0}</td>
         </tr>`;
     })
     .join('');
@@ -601,7 +886,7 @@ async function loadCompanies() {
   const rows = await api(`/api/batches/${state.activeBatch.id}/companies?${params}`);
   const tbody = $('companiesTbody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No live companies match this filter.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No live companies match this filter</td></tr>';
     return;
   }
 
@@ -624,8 +909,9 @@ async function loadCompanies() {
           <td class="cell-reason">
             ${c.icp_reason ? `<div>${esc(c.icp_reason)}</div>` : ''}
             ${c.business_summary ? `<div class="cell-sub">${esc(c.business_summary)}</div>` : `<div class="cell-sub">${esc((c.homepage_excerpt || '').slice(0, 140))}</div>`}
+            ${c.website_hook ? `<div class="cell-hook-quote">${esc(c.website_hook)}</div>` : ''}
           </td>
-          <td class="mono">${c.icp_score != null ? `${c.icp_score}%` : '—'}</td>
+          <td class="mono col-num">${c.icp_score != null ? `${c.icp_score}%` : '—'}</td>
           <td>${statusBadge}</td>
           <td>
             <div class="btn-row">
@@ -654,8 +940,34 @@ async function loadCompanies() {
 }
 
 /* ---------------------------------------------------------------------------
- * Step 5: Leads table
+ * Step 5: Leads table, Signal Mix Strip & Signal Picker
  * --------------------------------------------------------------------------- */
+function renderSignalMix(rows) {
+  const bar = $('signalMixBar');
+  if (!bar) return;
+  const withSignals = rows.filter((r) => r.buying_signal);
+  if (!withSignals.length) {
+    bar.hidden = true;
+    return;
+  }
+  const counts = {};
+  withSignals.forEach((r) => {
+    const k = r.signal_category || 'context';
+    counts[k] = (counts[k] || 0) + 1;
+  });
+  const order = ['hiring-specific', 'active-ads', 'job-change', 'funding', 'website-hook', 'paid-pixels', 'hiring', 'tech-ads', 'context'];
+  const pills = order
+    .filter((k) => counts[k])
+    .map((k) => {
+      const m = SIGNAL_CAT_META[k] || { label: k, cls: '', icon: '' };
+      return `<span class="tag ${m.cls}">${m.icon}<span>${esc(m.label)}</span><strong class="mono">${counts[k]}</strong></span>`;
+    })
+    .join('');
+
+  bar.hidden = false;
+  bar.innerHTML = `<span class="signal-mix-title">Signal mix in view:</span>${pills}`;
+}
+
 async function loadLeads() {
   if (!state.activeBatch) return;
   const params = new URLSearchParams();
@@ -663,6 +975,9 @@ async function loadLeads() {
   if (state.leadQuery) params.set('q', state.leadQuery);
   const rows = await api(`/api/batches/${state.activeBatch.id}/leads?${params}`);
   const tbody = $('leadsTbody');
+
+  renderSignalMix(rows);
+
   if (!rows.length) {
     tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No leads in this view yet. Click "Build final list" above after verifying emails.</td></tr>';
     return;
@@ -681,6 +996,7 @@ async function loadLeads() {
     if (st === 'delivered') return '<span class="tag tag-green">Delivered</span>';
     if (st === 'reserve') return '<span class="tag tag-blue">Reserve</span>';
     if (st === 'bounced') return '<span class="tag tag-red">Bounced</span>';
+    if (st === 'excluded_client_history') return '<span class="tag tag-amber">Prior week</span>';
     if (st === 'excluded_dup') return '<span class="tag">Duplicate</span>';
     if (st === 'excluded_domain') return '<span class="tag">Dead site</span>';
     if (st === 'excluded_icp') return '<span class="tag">Off-ICP</span>';
@@ -688,16 +1004,41 @@ async function loadLeads() {
     return '<span class="tag">Candidate</span>';
   };
 
+  state.leadsById = {};
+  rows.forEach((l) => {
+    state.leadsById[l.id] = l;
+  });
+
   tbody.innerHTML = rows
-    .map(
-      (l) => `
+    .map((l) => {
+      const catMeta = SIGNAL_CAT_META[l.signal_category] || { label: '', cls: '', icon: '' };
+      const catTag = catMeta.label
+        ? `<span class="tag ${catMeta.cls}">${catMeta.icon}<span>${esc(catMeta.label)}</span></span>`
+        : '';
+      const validUrl = safeHttpUrl(l.signal_url);
+      const srcLink = validUrl
+        ? `<a class="signal-ext-link" href="${esc(validUrl)}" target="_blank" rel="noopener noreferrer"><span>${esc(l.signal_source || 'Evidence')}</span>${ICONS.extLink}</a>`
+        : l.signal_source
+        ? `<span class="cell-sub">${esc(l.signal_source)}</span>`
+        : '';
+      const altCount = (l.available_signals || []).length;
+      const altNote = altCount > 1 ? `<span class="cell-sub">${altCount} options</span>` : '';
+      const memReason =
+        l.delivery_status === 'excluded_client_history' && l.extra?.client_memory_reason
+          ? `<div class="cell-sub text-amber">${esc(l.extra.client_memory_reason)}</div>`
+          : '';
+      const copyBtn = l.buying_signal
+        ? `<button type="button" class="icon-copy-btn sig-copy-btn" data-copy="${esc(l.buying_signal)}" aria-label="Copy buying signal" title="Copy hook">${ICONS.copy}</button>`
+        : '';
+
+      return `
       <tr>
         <td>
           <div class="cell-title">${esc(l.clean_full_name || '—')}</div>
           <div class="cell-sub">${esc(l.clean_title)}</div>
         </td>
         <td>
-          <div class="mono" style="font-size:12px;">${esc(l.email || '—')}</div>
+          <div class="mono cell-mono-sm">${esc(l.email || '—')}</div>
           <div class="tag-row">${emailBadge(l.email_status)}</div>
         </td>
         <td>
@@ -705,32 +1046,94 @@ async function loadLeads() {
           <div class="cell-sub mono">${esc(l.domain)}</div>
         </td>
         <td>
-          <button type="button" class="signal-btn" data-id="${l.id}" data-signal="${esc(l.buying_signal || '')}">
-            ${esc(l.buying_signal || 'Add buying signal')}
-          </button>
-          ${l.signal_source ? `<div class="cell-sub">${esc(l.signal_source)}</div>` : ''}
+          <div class="signal-cell-wrap">
+            <div class="signal-row-top">
+              <button type="button" class="signal-btn" data-id="${l.id}">
+                ${esc(l.buying_signal || 'Pick or write buying signal')}
+              </button>
+              ${copyBtn}
+            </div>
+            <div class="signal-meta-row">${catTag}${srcLink}${altNote}</div>
+            ${memReason}
+          </div>
         </td>
         <td>${groupBadge(l.delivery_status)}</td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join('');
 
   tbody.querySelectorAll('.signal-btn').forEach((btn) => {
+    btn.addEventListener('click', () => openSignalPicker(Number(btn.dataset.id)));
+  });
+
+  tbody.querySelectorAll('.sig-copy-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const next = prompt('Edit buying signal:', btn.dataset.signal || '');
-      if (next === null) return;
       try {
-        await api(`/api/leads/${btn.dataset.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ buying_signal: next }),
-        });
-        toast('Signal saved.');
-        await loadLeads();
-      } catch (err) {
-        toast(err.message, true);
+        await navigator.clipboard.writeText(btn.dataset.copy || '');
+        toast('Hook copied to clipboard');
+      } catch (_) {
+        toast('Could not copy to clipboard', true);
       }
     });
   });
+}
+
+function openSignalPicker(leadId) {
+  const lead = state.leadsById[leadId];
+  if (!lead) return;
+  state.pickingSignalLeadId = leadId;
+  $('signalPickerMeta').textContent = `${lead.clean_full_name} — ${lead.clean_title} at ${lead.clean_company}`;
+  $('sigCustomText').value = lead.buying_signal || '';
+  $('sigCustomUrl').value = lead.signal_url || '';
+
+  const listEl = $('signalCandidatesList');
+  const candidates = lead.available_signals || [];
+  if (!candidates.length) {
+    listEl.innerHTML = '<div class="small-note">No automatic alternatives detected for this lead. Enter a custom hook below.</div>';
+  } else {
+    listEl.innerHTML = candidates
+      .map((cand, idx) => {
+        const meta = SIGNAL_CAT_META[cand.category] || { label: cand.category || 'Signal', cls: '', icon: '' };
+        const isCurrent = cand.text === lead.buying_signal;
+        const url = safeHttpUrl(cand.url);
+        return `
+          <button type="button" class="signal-cand-btn ${isCurrent ? 'is-current' : ''}" data-idx="${idx}">
+            <div class="signal-meta-row">
+              <span class="tag ${meta.cls}">${meta.icon}<span>${esc(meta.label)}</span></span>
+              <span class="cell-sub">${esc(cand.source || '')}</span>
+              ${url ? '<span class="cell-sub">verified link</span>' : ''}
+              ${isCurrent ? '<span class="tag tag-green">Active</span>' : ''}
+            </div>
+            <div class="signal-cand-text">${esc(cand.text)}</div>
+          </button>`;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.signal-cand-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const picked = candidates[Number(btn.dataset.idx)];
+        if (!picked) return;
+        try {
+          await api(`/api/leads/${leadId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              buying_signal: picked.text,
+              signal_source: picked.source || '',
+              signal_category: picked.category || '',
+              signal_url: picked.url || '',
+            }),
+          });
+          $('signalPickerDialog').close();
+          toast('Buying signal updated');
+          await loadLeads();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  $('signalPickerDialog').showModal();
 }
 
 /* ---------------------------------------------------------------------------
@@ -742,12 +1145,12 @@ function renderReplacePreview(data) {
   sum.innerHTML =
     `Emails read: <strong>${data.input_count}</strong>, matched in Delivered: <strong>${data.matched_count}</strong>, ` +
     `backups available: <strong>${data.replacements_available}</strong>` +
-    (data.shortfall ? ` (<span style="color:#B91C1C">${data.shortfall} short in Reserve</span>)` : '') +
-    (data.unmatched_emails?.length ? `, ${data.unmatched_emails.length} not found in Delivered.` : '.');
+    (data.shortfall ? ` (<span class="text-danger">${data.shortfall} short in Reserve</span>)` : '') +
+    (data.unmatched_emails?.length ? `, ${data.unmatched_emails.length} not found in Delivered` : '');
 
   const tbody = $('replaceTbody');
   if (!data.pairs?.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">None of those emails matched a Delivered lead in this batch.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">None of those emails matched a Delivered lead in this batch</td></tr>';
     $('commitReplaceBtn').disabled = true;
     return;
   }
@@ -757,7 +1160,7 @@ function renderReplacePreview(data) {
       (p) => `
       <tr>
         <td>
-          <div class="mono" style="color:#B91C1C;font-size:12px;">${esc(p.bounced_email)}</div>
+          <div class="mono cell-mono-sm text-danger">${esc(p.bounced_email)}</div>
           <div class="cell-sub">${esc(p.bounced_name)}</div>
         </td>
         <td>
@@ -767,7 +1170,7 @@ function renderReplacePreview(data) {
         <td>
           ${
             p.replacement_email
-              ? `<div class="mono" style="color:#15803D;font-size:12px;">${esc(p.replacement_email)}</div><div class="cell-sub">${esc(p.replacement_name)}, ${esc(p.replacement_company)}</div>`
+              ? `<div class="mono cell-mono-sm text-green">${esc(p.replacement_email)}</div><div class="cell-sub">${esc(p.replacement_name)}, ${esc(p.replacement_company)}</div>`
               : '<span class="tag tag-red">No backup available</span>'
           }
         </td>
@@ -783,7 +1186,7 @@ function renderReplacePreview(data) {
 }
 
 /* ---------------------------------------------------------------------------
- * File upload helper (click or drag-and-drop)
+ * File upload helper
  * --------------------------------------------------------------------------- */
 async function uploadCsvFile(file) {
   if (!file || !state.activeBatch) return;
@@ -792,7 +1195,8 @@ async function uploadCsvFile(file) {
   try {
     const res = await api(`/api/batches/${state.activeBatch.id}/upload`, { method: 'POST', body: fd });
     renderStats(res.stats);
-    toast(`Imported ${res.ingest.inserted_active} unique leads across ${res.ingest.companies_created} new companies.`);
+    const skipMsg = res.ingest.skipped_client_leads ? ` (${res.ingest.skipped_client_leads} skipped by client memory)` : '';
+    toast(`Imported ${res.ingest.inserted_active} unique leads across ${res.ingest.companies_created} new companies${skipMsg}`);
     await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly()]);
   } catch (err) {
     toast(err.message, true);
@@ -805,15 +1209,61 @@ async function uploadCsvFile(file) {
 document.addEventListener('DOMContentLoaded', async () => {
   setupModernOverlays();
 
-  // Open/close native dialogs
   const openDialog = (id) => {
     const dlg = $(id);
     if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
   };
-  $('newBatchBtn').addEventListener('click', () => openDialog('newBatchDialog'));
-  $('emptyNewBatchBtn').addEventListener('click', () => openDialog('newBatchDialog'));
-  $('editRulesBtn').addEventListener('click', () => openDialog('editRulesDialog'));
-  $('step1EditIcpBtn').addEventListener('click', () => openDialog('editRulesDialog'));
+
+  $('newBatchBtn').addEventListener('click', async () => {
+    await loadClients();
+    openDialog('newBatchDialog');
+  });
+  $('emptyNewBatchBtn').addEventListener('click', async () => {
+    await loadClients();
+    openDialog('newBatchDialog');
+  });
+  $('emptyClientsBtn').addEventListener('click', async () => {
+    await loadClients();
+    resetClientForm();
+    openDialog('clientsDialog');
+  });
+  $('editRulesBtn').addEventListener('click', async () => {
+    await loadClients();
+    if (state.activeBatch?.client_id) $('cfgClientSelect').value = String(state.activeBatch.client_id);
+    openDialog('editRulesDialog');
+  });
+  $('step1EditIcpBtn').addEventListener('click', async () => {
+    await loadClients();
+    openDialog('editRulesDialog');
+  });
+
+  const openClientsForActive = async () => {
+    await loadClients();
+    if (state.activeBatch?.client_id) {
+      await selectClientForEdit(state.activeBatch.client_id);
+    } else if (!state.editingClientId) {
+      resetClientForm();
+    }
+    openDialog('clientsDialog');
+  };
+
+  $('clientsBtn').addEventListener('click', openClientsForActive);
+  $('wsClientBadge').addEventListener('click', openClientsForActive);
+  $('step1ManageClientBtn').addEventListener('click', openClientsForActive);
+
+  $('quickNewClientBtn').addEventListener('click', async () => {
+    $('newBatchDialog').close();
+    await loadClients();
+    resetClientForm();
+    openDialog('clientsDialog');
+  });
+  $('newClientResetBtn').addEventListener('click', () => resetClientForm());
+  $('nbClientSelect').addEventListener('change', (ev) => applyClientDefaultsToNewBatch(ev.target.value));
+  $('sidebarClientFilter').addEventListener('change', (ev) => {
+    state.sidebarClientFilter = ev.target.value;
+    renderBatchList();
+  });
+
   $('settingsBtn').addEventListener('click', async () => {
     await loadHealth();
     openDialog('settingsDialog');
@@ -822,12 +1272,42 @@ document.addEventListener('DOMContentLoaded', async () => {
     btn.addEventListener('click', () => $(btn.dataset.closeDialog)?.close());
   });
 
-  // Journey rail navigation
+  // Journey rail click + roving-tabindex keyboard navigation
   for (let i = 1; i <= 6; i += 1) {
-    $(`tab-step-${i}`).addEventListener('click', () => setActiveStep(i));
+    const tab = $(`tab-step-${i}`);
+    tab.addEventListener('click', () => setActiveStep(i));
+    tab.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        setActiveStep(i === 6 ? 1 : i + 1, true);
+      } else if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        setActiveStep(i === 1 ? 6 : i - 1, true);
+      } else if (ev.key === 'Home') {
+        ev.preventDefault();
+        setActiveStep(1, true);
+      } else if (ev.key === 'End') {
+        ev.preventDefault();
+        setActiveStep(6, true);
+      }
+    });
   }
   document.querySelectorAll('.next-step-btn').forEach((btn) => {
     btn.addEventListener('click', () => setActiveStep(Number(btn.dataset.next)));
+  });
+
+  // Subtle '/' shortcut to focus search in the active table step
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== '/' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (document.querySelector('dialog[open]')) return;
+    const map = { 2: 'domSearch', 3: 'compSearch', 5: 'leadSearch' };
+    const input = $(map[state.activeStep]);
+    if (input) {
+      ev.preventDefault();
+      input.focus();
+    }
   });
 
   // Mode toggle
@@ -841,7 +1321,127 @@ document.addEventListener('DOMContentLoaded', async () => {
       state.health.dry_run = res.dry_run;
       updateDryRunUI(res.dry_run);
       if (state.activeBatch?.stats) renderStats(state.activeBatch.stats);
-      toast(res.dry_run ? 'Test mode on (no API credits used).' : 'Live mode on. Real APIs will be called.');
+      toast(res.dry_run ? 'Test mode enabled (no API credits spent)' : 'Live mode enabled — real APIs will be called');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  // Client save / delete / suppressions
+  $('clientForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const cid = $('clId').value ? Number($('clId').value) : null;
+    const payload = {
+      name: $('clName').value.trim(),
+      signal_language: $('clSignalLang').value,
+      dedup_company_mode: $('clDedupMode').value,
+      company_cooldown_days: Number($('clCooldown').value || 0),
+      signal_keywords: $('clSignalKeywords').value.trim(),
+      default_icp_prompt: $('clIcp').value.trim(),
+      default_negative_icp: $('clNegIcp').value.trim(),
+      default_max_per_domain: Number($('clMaxDomain').value || 2),
+      default_target_titles: $('clTitles').value.trim(),
+      default_sheet_url: $('clSheetUrl').value.trim(),
+      default_use_bounceban: $('clBounceBan').checked,
+    };
+    try {
+      const saved = cid
+        ? await api(`/api/clients/${cid}`, { method: 'PATCH', body: JSON.stringify(payload) })
+        : await api('/api/clients', { method: 'POST', body: JSON.stringify(payload) });
+      await loadClients();
+      await selectClientForEdit(saved.id);
+      if (state.activeBatch?.client_id === saved.id) {
+        state.activeBatch = await api(`/api/batches/${state.activeBatch.id}`);
+        renderWorkspace();
+      }
+      toast(cid ? 'Client saved' : 'Client created');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $('deleteClientBtn').addEventListener('click', async () => {
+    const cid = $('clId').value ? Number($('clId').value) : null;
+    if (!cid) return;
+    const ok = await confirmAction({
+      title: 'Delete client',
+      message: 'This removes the client profile and its delivered memory log. Existing batches remain as standalone.',
+      confirmLabel: 'Delete client',
+    });
+    if (!ok) return;
+    try {
+      await api(`/api/clients/${cid}`, { method: 'DELETE' });
+      resetClientForm();
+      await loadClients();
+      await loadBatches(state.activeBatch?.id ?? null, false);
+      toast('Client deleted');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $('clImportSuppressBtn').addEventListener('click', async () => {
+    const cid = $('clId').value ? Number($('clId').value) : null;
+    const raw = $('clSuppressInput').value.trim();
+    if (!cid || !raw) {
+      toast('Select a client and paste emails, domains, or CSV rows', true);
+      return;
+    }
+    try {
+      const res = await api(`/api/clients/${cid}/suppressions`, {
+        method: 'POST',
+        body: JSON.stringify({ raw_text: raw, source_label: 'Manual suppression' }),
+      });
+      $('clSuppressInput').value = '';
+      await loadClients();
+      await selectClientForEdit(cid);
+      toast(`Added ${res.import.emails_added} email(s) and ${res.import.domains_added} domain(s) to memory`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $('clSuppressFile').addEventListener('change', async (ev) => {
+    const cid = $('clId').value ? Number($('clId').value) : null;
+    const file = ev.target.files?.[0];
+    if (!cid || !file) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await api(`/api/clients/${cid}/suppressions/upload`, { method: 'POST', body: fd });
+      await loadClients();
+      await selectClientForEdit(cid);
+      toast(`Imported ${res.import.emails_added} email(s) and ${res.import.domains_added} domain(s)`);
+    } catch (err) {
+      toast(err.message, true);
+    }
+    ev.target.value = '';
+  });
+
+  let clSearchTimer = null;
+  $('clHistorySearch').addEventListener('input', () => {
+    clearTimeout(clSearchTimer);
+    clSearchTimer = setTimeout(() => {
+      if (state.editingClientId) loadClientHistory(state.editingClientId);
+    }, 180);
+  });
+
+  $('signalCustomForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const lid = state.pickingSignalLeadId;
+    if (!lid) return;
+    try {
+      await api(`/api/leads/${lid}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          buying_signal: $('sigCustomText').value.trim(),
+          signal_url: $('sigCustomUrl').value.trim(),
+          signal_source: 'Manual edit',
+        }),
+      });
+      $('signalPickerDialog').close();
+      toast('Custom signal saved');
+      await loadLeads();
     } catch (err) {
       toast(err.message, true);
     }
@@ -855,22 +1455,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const clientIdVal = fd.get('client_id');
     try {
       const created = await api('/api/batches', {
         method: 'POST',
         body: JSON.stringify({
           name: String(fd.get('name') || '').trim(),
+          client_id: clientIdVal ? Number(clientIdVal) : null,
           target_count: Number(fd.get('target_count') || 500),
           max_per_domain: Number(fd.get('max_per_domain') || 2),
+          signal_language: String(fd.get('signal_language') || 'en'),
           icp_prompt: String(fd.get('icp_prompt') || '').trim(),
+          negative_icp: String(fd.get('negative_icp') || '').trim(),
           target_titles: titles,
+          sheet_url: String(fd.get('sheet_url') || '').trim(),
           use_bounceban: fd.get('use_bounceban') === 'on',
         }),
       });
       $('newBatchDialog').close();
       ev.target.reset();
       await loadBatches(created.id, true);
-      toast('Batch created.');
+      toast('Batch created');
     } catch (err) {
       toast(err.message, true);
     }
@@ -885,13 +1490,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+      const selClient = $('cfgClientSelect').value;
       const updated = await api(`/api/batches/${state.activeBatch.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: $('cfgName').value.trim(),
+          client_id: selClient ? Number(selClient) : null,
+          clear_client: !selClient,
           target_count: Number($('cfgTarget').value || 500),
           max_per_domain: Number($('cfgMaxDomain').value || 2),
           verify_buffer: Number($('cfgBuffer').value || 2),
+          signal_language: $('cfgSignalLang').value,
           icp_prompt: $('cfgIcp').value.trim(),
           negative_icp: $('cfgNegIcp').value.trim(),
           target_titles: titles,
@@ -902,14 +1511,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       state.activeBatch = updated;
       $('editRulesDialog').close();
       renderWorkspace();
-      await refreshBatchListOnly();
-      toast('Settings saved.');
+      await Promise.all([refreshBatchListOnly(), loadDomains(), loadCompanies(), loadLeads()]);
+      toast('Settings saved');
     } catch (err) {
       toast(err.message, true);
     }
   });
 
-  // Inline ICP save in Step 3
   $('saveInlineIcpBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     try {
@@ -922,13 +1530,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       state.activeBatch = updated;
       renderWorkspace();
-      toast('Criteria saved.');
+      toast('Criteria saved');
     } catch (err) {
       toast(err.message, true);
     }
   });
 
-  // Inline BounceBan toggle in Step 4
   $('inlineBounceBan').addEventListener('change', async (ev) => {
     if (!state.activeBatch) return;
     try {
@@ -938,21 +1545,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       state.activeBatch = updated;
       renderWorkspace();
-      toast(ev.target.checked ? 'BounceBan enabled for catch-all emails.' : 'BounceBan turned off.');
+      toast(ev.target.checked ? 'BounceBan enabled for catch-all emails' : 'BounceBan turned off');
     } catch (err) {
       toast(err.message, true);
     }
   });
 
-  // Delete batch
   $('deleteBatchBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
-    if (!confirm(`Delete "${state.activeBatch.name}"? This cannot be undone.`)) return;
+    const ok = await confirmAction({
+      title: 'Delete batch',
+      message: `Delete "${state.activeBatch.name}"? Delivered contacts remain saved in client memory if linked to a client.`,
+      confirmLabel: 'Delete batch',
+    });
+    if (!ok) return;
     try {
       await api(`/api/batches/${state.activeBatch.id}`, { method: 'DELETE' });
       state.activeBatch = null;
       await loadBatches();
-      toast('Batch deleted.');
+      toast('Batch deleted');
     } catch (err) {
       toast(err.message, true);
     }
@@ -988,7 +1599,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/load-sample`, { method: 'POST' });
       renderStats(res.stats);
-      toast(`Loaded 60 sample rows (${res.ingest.inserted_active} unique leads).`);
+      const skipMsg = res.ingest.skipped_client_leads ? `, ${res.ingest.skipped_client_leads} skipped by client memory` : '';
+      toast(`Loaded 60 sample rows (${res.ingest.inserted_active} kept${skipMsg})`);
       await Promise.all([loadDomains(), loadCompanies(), loadLeads(), refreshBatchListOnly()]);
     } catch (err) {
       toast(err.message, true);
@@ -1004,7 +1616,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const det = $('inlineIcpDetails');
         if (det) det.open = true;
         $('inlineIcpPrompt')?.focus();
-        toast('Add a short ideal customer description first, then click Save criteria.', true);
+        toast('Add a short ICP description first, then click Save criteria', true);
         return;
       }
       try {
@@ -1021,12 +1633,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     await api(`/api/batches/${state.activeBatch.id}/cancel`, { method: 'POST' });
   });
 
-  // Filters & search
+  // Filters & search (with aria-pressed sync)
   const wireFilterGroup = (containerId, key, loader) => {
     $(containerId).querySelectorAll('.pill').forEach((btn) => {
       btn.addEventListener('click', () => {
-        $(containerId).querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
+        $(containerId).querySelectorAll('.pill').forEach((p) => {
+          p.classList.remove('active');
+          p.setAttribute('aria-pressed', 'false');
+        });
         btn.classList.add('active');
+        btn.setAttribute('aria-pressed', 'true');
         state[key] = btn.dataset.filter;
         loader();
       });
@@ -1050,16 +1666,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   wireFilterGroup('leadFilters', 'leadFilter', loadLeads);
   wireSearch('leadSearch', 'leadQuery', loadLeads);
 
-  // Save 3-file delivery pack to ops/output/<batch>_<timestamp>/
+  // Save 3-file delivery pack
   $('savePackBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     const out = $('savePackResult');
     out.hidden = false;
     out.innerHTML = '<div class="pack-folder">Saving 3 files...</div>';
     try {
-      const res = await api(`/api/batches/${state.activeBatch.id}/export/save-pack`, {
-        method: 'POST',
-      });
+      const res = await api(`/api/batches/${state.activeBatch.id}/export/save-pack`, { method: 'POST' });
       const rowsHtml = res.files
         .map((f) => {
           const isInternal = f.scope === 'rejected_audit';
@@ -1076,18 +1690,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       out.innerHTML = `<div class="pack-folder">Saved to <code>${esc(res.folder)}/</code></div>${rowsHtml}`;
       toast(res.message);
     } catch (err) {
-      out.innerHTML = `<div class="pack-folder" style="color:#B91C1C">${esc(err.message)}</div>`;
+      out.innerHTML = `<div class="pack-folder text-danger">${esc(err.message)}</div>`;
       toast(err.message, true);
     }
   });
 
-  // Copy plain-text QA summary for client email / WhatsApp
   $('copyQaTextBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/export/qa-text`);
       await navigator.clipboard.writeText(res.summary_text);
-      toast('QA summary copied to clipboard.');
+      toast('QA summary copied to clipboard');
     } catch (err) {
       toast(err.message, true);
     }
@@ -1105,7 +1718,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Export Google Sheets
   $('sendSheetsBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     const out = $('sheetsResult');
@@ -1124,14 +1736,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Export Webhook
   $('sendWebhookBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     let mapping = null;
     try {
       mapping = JSON.parse($('expWebhookMapping').value || '{}');
     } catch (_) {
-      toast('Field mapping must be valid JSON.', true);
+      toast('Field mapping must be valid JSON', true);
       return;
     }
     const out = $('webhookResult');
@@ -1152,7 +1763,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Bounce CSV load
   $('bounceCsvInput').addEventListener('change', async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
@@ -1160,12 +1770,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     ev.target.value = '';
   });
 
-  // Preview replacements
   $('previewReplaceBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
     const raw = $('bounceInput').value.trim();
     if (!raw) {
-      toast('Paste at least one bounced email address.', true);
+      toast('Paste at least one bounced email address', true);
       return;
     }
     try {
@@ -1180,7 +1789,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Confirm replacement
   $('commitReplaceBtn').addEventListener('click', async () => {
     if (!state.activeBatch || !state.replacePreviewText) return;
     try {
@@ -1193,8 +1801,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       renderStats(res.stats);
       $('commitReplaceBtn').disabled = true;
-      toast(`Replaced ${res.replacements_available} bounced lead(s).`);
-      await Promise.all([loadLeads(), refreshBatchListOnly()]);
+      toast(`Replaced ${res.replacements_available} bounced lead(s)`);
+      await Promise.all([loadLeads(), refreshBatchListOnly(), loadClients()]);
     } catch (err) {
       toast(err.message, true);
     }
@@ -1202,5 +1810,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Boot
   await loadHealth();
+  await loadClients();
   await loadBatches(null, true);
 });

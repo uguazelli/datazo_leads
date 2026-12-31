@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from typing import Any, Awaitable, Callable
 
-from app.db import db_session, get_batch_stats, serialize_job, utc_now_iso
+from app.db import db_session, get_batch_stats, jsonb, serialize_job, utc_now, utc_now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -61,20 +60,20 @@ class JobContext:
         await self._broadcast("log")
 
     def _append_log(self, message: str) -> None:
-        stamp = utc_now_iso().split("T")[1].rstrip("Z")[:8]
+        stamp = utc_now_iso().split("T")[1].split("+")[0].rstrip("Z")[:8]
         self.logs.append(f"[{stamp}] {message}")
         if len(self.logs) > 200:
             self.logs = self.logs[-200:]
 
     def _persist(self, status: str, error_message: str = "", finished: bool = False) -> None:
-        finished_at = utc_now_iso() if finished else None
+        finished_at = utc_now() if finished else None
         with db_session() as conn:
             conn.execute(
                 """
                 UPDATE jobs
-                SET status = ?, total = ?, processed = ?, succeeded = ?, failed_count = ?,
-                    log_lines_json = ?, error_message = ?, finished_at = ?
-                WHERE id = ?
+                SET status = %s, total = %s, processed = %s, succeeded = %s, failed_count = %s,
+                    log_lines_json = %s, error_message = %s, finished_at = %s
+                WHERE id = %s
                 """,
                 (
                     status,
@@ -82,7 +81,7 @@ class JobContext:
                     self.processed,
                     self.succeeded,
                     self.failed_count,
-                    json.dumps(self.logs, ensure_ascii=False),
+                    jsonb(self.logs),
                     error_message,
                     finished_at,
                     self.job_id,
@@ -158,20 +157,21 @@ class JobManager:
         if self.is_running(batch_id):
             raise RuntimeError("A step is already running for this batch.")
 
+        now = utc_now()
         with db_session() as conn:
-            cur = conn.execute(
+            job_row = conn.execute(
                 """
                 INSERT INTO jobs (batch_id, step, status, started_at)
-                VALUES (?, ?, 'running', ?)
+                VALUES (%s, %s, 'running', %s)
+                RETURNING *
                 """,
-                (batch_id, step, utc_now_iso()),
-            )
-            job_id = int(cur.lastrowid)
+                (batch_id, step, now),
+            ).fetchone()
+            job_id = int(job_row["id"])
             conn.execute(
-                "UPDATE batches SET status = ?, updated_at = ? WHERE id = ?",
-                (f"running_{step}", utc_now_iso(), batch_id),
+                "UPDATE batches SET status = %s, updated_at = %s WHERE id = %s",
+                (f"running_{step}", now, batch_id),
             )
-            job_row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
         ctx = JobContext(self, batch_id, job_id, step)
         self._contexts[batch_id] = ctx
@@ -184,16 +184,16 @@ class JobManager:
                     ctx._persist("cancelled", finished=True)
                     with db_session() as conn:
                         conn.execute(
-                            "UPDATE batches SET status = 'cancelled', updated_at = ? WHERE id = ?",
-                            (utc_now_iso(), batch_id),
+                            "UPDATE batches SET status = 'cancelled', updated_at = %s WHERE id = %s",
+                            (utc_now(), batch_id),
                         )
                     await ctx._broadcast("finished", status="cancelled")
                 else:
                     ctx._persist("completed", finished=True)
                     with db_session() as conn:
                         conn.execute(
-                            "UPDATE batches SET status = ?, updated_at = ? WHERE id = ?",
-                            (f"done_{step}", utc_now_iso(), batch_id),
+                            "UPDATE batches SET status = %s, updated_at = %s WHERE id = %s",
+                            (f"done_{step}", utc_now(), batch_id),
                         )
                     await ctx._broadcast("finished", status="completed")
             except asyncio.CancelledError:
@@ -201,8 +201,8 @@ class JobManager:
                 ctx._persist("cancelled", finished=True)
                 with db_session() as conn:
                     conn.execute(
-                        "UPDATE batches SET status = 'cancelled', updated_at = ? WHERE id = ?",
-                        (utc_now_iso(), batch_id),
+                        "UPDATE batches SET status = 'cancelled', updated_at = %s WHERE id = %s",
+                        (utc_now(), batch_id),
                     )
                 await ctx._broadcast("finished", status="cancelled")
             except Exception as exc:
@@ -212,8 +212,8 @@ class JobManager:
                 ctx._persist("failed", error_message=err, finished=True)
                 with db_session() as conn:
                     conn.execute(
-                        "UPDATE batches SET status = 'error', updated_at = ? WHERE id = ?",
-                        (utc_now_iso(), batch_id),
+                        "UPDATE batches SET status = 'error', updated_at = %s WHERE id = %s",
+                        (utc_now(), batch_id),
                     )
                 await ctx._broadcast("finished", status="failed", error=err)
             finally:

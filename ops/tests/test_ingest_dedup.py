@@ -1,6 +1,4 @@
-from pathlib import Path
-
-from app.db import db_session, init_db
+from app.db import db_session, jsonb
 from app.pipeline.ingest import compute_seniority_rank, ingest_apollo_csv
 
 SAMPLE_CSV = """First Name,Last Name,Title,Company,Email,Website,Person Linkedin Url,Industry,Seniority
@@ -13,18 +11,17 @@ Ana,Souza,Manager,StackRelay Inc.,ana@stackrelay.io,https://stackrelay.io,https:
 """
 
 
-def test_ingest_dedup_and_seniority(tmp_path: Path):
-    db_file = tmp_path / "test.db"
-    init_db(db_file)
-
-    with db_session(db_file) as conn:
-        cur = conn.execute(
+def test_ingest_dedup_and_seniority():
+    with db_session() as conn:
+        row = conn.execute(
             """
-            INSERT INTO batches (name, target_count, target_titles_json, max_per_domain, created_at, updated_at)
-            VALUES ('Test Batch', 100, '["VP of Sales"]', 2, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')
-            """
-        )
-        batch_id = int(cur.lastrowid)
+            INSERT INTO batches (name, target_count, target_titles_json, max_per_domain)
+            VALUES (%s, %s, %s, %s)
+            RETURNING id
+            """,
+            ("Test Batch", 100, jsonb(["VP of Sales"]), 2),
+        ).fetchone()
+        batch_id = int(row["id"])
         stats = ingest_apollo_csv(conn, batch_id, SAMPLE_CSV)
 
         assert stats["rows_read"] == 6

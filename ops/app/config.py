@@ -8,12 +8,6 @@ from typing import Any
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def _default_data_dir() -> str:
-    if Path("/app").exists() and os.access("/app", os.W_OK):
-        return "/app/data"
-    return str(Path(__file__).resolve().parent.parent / "data")
-
-
 def _default_output_dir() -> str:
     if Path("/app").exists() and os.access("/app", os.W_OK):
         return "/app/output"
@@ -28,9 +22,16 @@ class Settings(BaseSettings):
     )
 
     dry_run: bool = True
-    data_dir: str = _default_data_dir()
+    database_url: str = "postgresql://datazo:datazo_change_me@localhost:5432/datazo_ops"
+    test_database_url: str = ""
     output_dir: str = _default_output_dir()
+
     cache_ttl_days: int = 30
+    signals_cache_ttl_days: int = 7
+
+    # Optional HTTP Basic Auth (strongly recommended on VPS)
+    basic_auth_user: str = ""
+    basic_auth_password: str = ""
 
     openrouter_api_key: str = ""
     openrouter_model: str = "google/gemini-2.5-flash"
@@ -40,17 +41,11 @@ class Settings(BaseSettings):
     reoon_mode: str = "power"
     bounceban_api_key: str = ""
 
+    # Optional Active Ads enrichment (free tier works without these)
+    searchapi_api_key: str = ""
+    meta_ad_library_token: str = ""
+
     google_service_account_file: str = "/app/credentials/google-sa.json"
-
-    @property
-    def data_path(self) -> Path:
-        p = Path(self.data_dir)
-        p.mkdir(parents=True, exist_ok=True)
-        return p
-
-    @property
-    def db_path(self) -> Path:
-        return self.data_path / "datazo_ops.db"
 
     @property
     def output_path(self) -> Path:
@@ -61,6 +56,10 @@ class Settings(BaseSettings):
     @property
     def sa_file_path(self) -> Path:
         return Path(self.google_service_account_file)
+
+    @property
+    def basic_auth_enabled(self) -> bool:
+        return bool(self.basic_auth_user.strip() and self.basic_auth_password.strip())
 
 
 settings = Settings()
@@ -82,6 +81,13 @@ def get_integrations_status() -> dict[str, Any]:
     sa_exists = sa_path.is_file()
     sa_email = get_google_sa_email(sa_path) if sa_exists else ""
     return {
+        "database": {
+            "engine": "postgresql",
+            "configured": bool(settings.database_url.strip()),
+        },
+        "basic_auth": {
+            "enabled": settings.basic_auth_enabled,
+        },
         "openrouter": {
             "configured": bool(settings.openrouter_api_key.strip()),
             "model": settings.openrouter_model,
@@ -93,6 +99,12 @@ def get_integrations_status() -> dict[str, Any]:
         },
         "bounceban": {
             "configured": bool(settings.bounceban_api_key.strip()),
+        },
+        "searchapi": {
+            "configured": bool(settings.searchapi_api_key.strip()),
+        },
+        "meta_ad_library": {
+            "configured": bool(settings.meta_ad_library_token.strip()),
         },
         "google_sheets": {
             "configured": sa_exists and bool(sa_email),

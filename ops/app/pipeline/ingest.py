@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import re
-import sqlite3
 from typing import Any
 
-from app.db import utc_now_iso
+import psycopg
+
+from app.db import ensure_json, jsonb, utc_now
+from app.pipeline.client_memory import (
+    _sync_skipped_client_companies,
+    load_client_memory,
+)
 from app.pipeline.hygiene import (
     clean_company_name,
     clean_person_name,
@@ -36,6 +40,8 @@ _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "job_change": ("job change", "recent job change", "mudança de cargo", "new in role"),
     "technologies": ("technologies", "tech stack", "tecnologias"),
     "stage": ("stage", "funding stage", "latest funding", "estágio"),
+    "funding_amount": ("latest funding amount", "last funding amount", "total funding", "funding amount", "valor captado"),
+    "funding_date": ("last raised at", "latest funding date", "funding date", "data da rodada"),
     "keywords": ("keywords", "company keywords"),
     "phone": ("corporate phone", "work direct phone", "mobile phone", "phone", "telefone"),
 }
@@ -86,7 +92,6 @@ def compute_seniority_rank(title: str, seniority_col: str, target_titles: list[s
         if any(tt in t_low for tt in cleaned_targets):
             base = max(1, base - 12)
         else:
-            # Check individual significant words
             for tt in cleaned_targets:
                 tokens = [w for w in re.split(r"[\s,/]+", tt) if len(w) >= 3]
                 if tokens and all(tok in t_low for tok in tokens):
@@ -109,18 +114,23 @@ def _build_location(city: str, state: str, country: str) -> str:
 
 
 def ingest_apollo_csv(
-    conn: sqlite3.Connection,
+    conn: psycopg.Connection,
     batch_id: int,
     csv_text: str,
 ) -> dict[str, Any]:
-    batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
+    batch = conn.execute("SELECT * FROM batches WHERE id = %s", (batch_id,)).fetchone()
     if batch is None:
         raise ValueError(f"Batch {batch_id} not found.")
 
-    try:
-        target_titles = json.loads(batch["target_titles_json"] or "[]")
-    except json.JSONDecodeError:
-        target_titles = []
+    target_titles = ensure_json(batch.get("target_titles_json"), [])
+    max_per_domain = max(1, int(batch.get("max_per_domain") or 2))
+    client_id = batch.get("client_id")
+
+    memory = (
+        load_client_memory(conn, int(client_id), exclude_batch_id=batch_id)
+        if client_id is not None
+        else None
+    )
 
     reader = csv.DictReader(io.StringIO(csv_text))
     if not reader.fieldnames:
@@ -134,7 +144,7 @@ def ingest_apollo_csv(
     existing_linkedins: set[str] = set()
     existing_people: set[tuple[str, str]] = set()
     for r in conn.execute(
-        "SELECT email, linkedin_url, domain, clean_full_name FROM leads WHERE batch_id = ?",
+        "SELECT email, linkedin_url, domain, clean_full_name FROM leads WHERE batch_id = %s",
         (batch_id,),
     ).fetchall():
         if r["email"]:
@@ -147,16 +157,18 @@ def ingest_apollo_csv(
     # Global hard bounce blacklist
     bounced_set: set[str] = {
         r["email"]
-        for r in conn.execute("SELECT email FROM email_cache WHERE hard_bounced = 1").fetchall()
+        for r in conn.execute("SELECT email FROM email_cache WHERE hard_bounced = TRUE").fetchall()
     }
 
-    now = utc_now_iso()
+    now = utc_now()
     stats = {
         "rows_read": 0,
         "inserted_active": 0,
         "duplicates_email": 0,
         "duplicates_linkedin": 0,
         "duplicates_person": 0,
+        "skipped_client_leads": 0,
+        "skipped_client_companies": 0,
         "globally_bounced": 0,
         "companies_created": 0,
     }
@@ -164,12 +176,11 @@ def ingest_apollo_csv(
     company_id_cache: dict[str, int] = {
         r["domain"]: int(r["id"])
         for r in conn.execute(
-            "SELECT id, domain FROM batch_companies WHERE batch_id = ?", (batch_id,)
+            "SELECT id, domain FROM batch_companies WHERE batch_id = %s", (batch_id,)
         ).fetchall()
     }
 
     for raw_row in reader:
-        # Skip completely empty rows
         if not any(str(v or "").strip() for v in raw_row.values()):
             continue
         stats["rows_read"] += 1
@@ -196,9 +207,9 @@ def ingest_apollo_csv(
         domain = normalize_domain(raw_website, email)
         linkedin = normalize_linkedin(raw_linkedin)
 
-        # Extra Apollo metadata (technologies, job_change, stage, keywords, phone, plus unmapped columns)
+        # Extra Apollo metadata
         extra: dict[str, Any] = {}
-        for extra_key in ("job_change", "technologies", "stage", "keywords", "phone"):
+        for extra_key in ("job_change", "technologies", "stage", "funding_amount", "funding_date", "keywords", "phone"):
             val = _get_cell(raw_row, col_map, extra_key)
             if val:
                 extra[extra_key] = val
@@ -206,7 +217,7 @@ def ingest_apollo_csv(
             if orig_col and orig_col not in used_cols and str(orig_val or "").strip():
                 extra[orig_col.strip()] = str(orig_val).strip()
 
-        # Deduplication
+        # Deduplication: 1) same batch, 2) client memory (person), 3) client memory (company)
         dedup_status = "active"
         if email and email in existing_emails:
             dedup_status = "duplicate_email"
@@ -225,17 +236,31 @@ def ingest_apollo_csv(
             if domain and clean_full:
                 existing_people.add((domain, clean_full.lower()))
 
+            if memory is not None:
+                person_reason = memory.check_person(email, linkedin, domain, clean_full)
+                if person_reason:
+                    dedup_status = "duplicate_client_lead"
+                    extra["client_memory_reason"] = person_reason
+                    stats["skipped_client_leads"] += 1
+                else:
+                    comp_blocked, _, comp_reason = memory.check_company(domain, max_per_domain)
+                    if comp_blocked:
+                        dedup_status = "duplicate_client_company"
+                        extra["client_memory_reason"] = comp_reason
+                        stats["skipped_client_leads"] += 1
+
         # Ensure batch_company exists for valid domains
         company_id: int | None = None
         if domain:
             company_id = company_id_cache.get(domain)
             if company_id is None:
-                cur = conn.execute(
+                row_comp = conn.execute(
                     """
                     INSERT INTO batch_companies (
                         batch_id, domain, raw_company_name, clean_company_name,
                         industry, employees, location, domain_status, icp_status, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pending', 'pending', %s)
+                    RETURNING id
                     """,
                     (
                         batch_id,
@@ -247,15 +272,17 @@ def ingest_apollo_csv(
                         _build_location(city, state, country),
                         now,
                     ),
-                )
-                company_id = int(cur.lastrowid)
+                ).fetchone()
+                company_id = int(row_comp["id"])
                 company_id_cache[domain] = company_id
                 stats["companies_created"] += 1
 
-        # Email initial status against global hard bounce blacklist
+        # Delivery & initial email status
         email_status = "pending"
         delivery_status = "candidate"
-        if dedup_status != "active":
+        if dedup_status in ("duplicate_client_lead", "duplicate_client_company"):
+            delivery_status = "excluded_client_history"
+        elif dedup_status != "active":
             delivery_status = "excluded_dup"
         elif not email:
             email_status = "invalid"
@@ -279,7 +306,10 @@ def ingest_apollo_csv(
                 city, state, country, employees, industry,
                 seniority_rank, dedup_status, email_status, delivery_status,
                 extra_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+            )
             """,
             (
                 batch_id,
@@ -305,14 +335,18 @@ def ingest_apollo_csv(
                 dedup_status,
                 email_status,
                 delivery_status,
-                json.dumps(extra, ensure_ascii=False),
+                jsonb(extra),
                 now,
                 now,
             ),
         )
 
+    # Mark domains whose leads are 100% excluded by client memory so Steps 2-5 skip them completely
+    if memory is not None:
+        stats["skipped_client_companies"] = _sync_skipped_client_companies(conn, batch_id)
+
     conn.execute(
-        "UPDATE batches SET status = 'ingested', updated_at = ? WHERE id = ?",
+        "UPDATE batches SET status = 'ingested', updated_at = %s WHERE id = %s",
         (now, batch_id),
     )
     return stats

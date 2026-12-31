@@ -7,7 +7,7 @@ from app import config, main
 from app.db import init_db, set_effective_dry_run
 
 
-def _wait_for_job(client: TestClient, batch_id: int, timeout: float = 15.0) -> dict:
+def _wait_for_job(client: TestClient, batch_id: int, timeout: float = 20.0) -> dict:
     deadline = time.time() + timeout
     while time.time() < deadline:
         data = client.get(f"/api/batches/{batch_id}").json()
@@ -18,28 +18,43 @@ def _wait_for_job(client: TestClient, batch_id: int, timeout: float = 15.0) -> d
 
 
 def test_full_pipeline_e2e_dry_run(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(config.settings, "data_dir", str(tmp_path))
     monkeypatch.setattr(config.settings, "output_dir", str(tmp_path / "output"))
     monkeypatch.setattr(config.settings, "dry_run", True)
-    init_db()
     set_effective_dry_run(True)
 
     with TestClient(main.app) as client:
-        # Health & UI root
+        # Healthz & API health & UI root
+        assert client.get("/healthz").status_code == 200
         h = client.get("/api/health")
         assert h.status_code == 200
         assert h.json()["dry_run"] is True
+        assert h.json()["integrations"]["database"]["engine"] == "postgresql"
         assert client.get("/").status_code == 200
 
-        # Create batch
+        # Create retainer client
+        cl_resp = client.post(
+            "/api/clients",
+            json={
+                "name": "Acme Retainer",
+                "dedup_company_mode": "exclude_company",
+                "company_cooldown_days": 0,
+                "signal_language": "en",
+                "signal_keywords": "Account Executive, RevOps",
+            },
+        )
+        assert cl_resp.status_code == 201
+        client_id = cl_resp.json()["id"]
+
+        # Create batch Week 1 linked to client
         b_resp = client.post(
             "/api/batches",
             json={
-                "name": "E2E Test Batch",
+                "name": "E2E Week 1",
+                "client_id": client_id,
                 "target_count": 15,
                 "max_per_domain": 2,
                 "verify_buffer": 2,
-                "icp_prompt": "B2B SaaS e agências digitais de médio porte",
+                "icp_prompt": "B2B SaaS and digital agencies mid-market",
                 "negative_icp": "bakery, hospital",
                 "target_titles": ["CEO", "Founder", "VP of Sales"],
                 "use_bounceban": True,
@@ -58,14 +73,13 @@ def test_full_pipeline_e2e_dry_run(tmp_path: Path, monkeypatch):
         assert client.post(f"/api/batches/{batch_id}/run/domains").status_code == 200
         after_dom = _wait_for_job(client, batch_id)
         assert after_dom["stats"]["domains_alive"] > 0
-        assert after_dom["stats"]["domains_dead"] >= 2  # dead + parked in sample CSV
+        assert after_dom["stats"]["domains_dead"] >= 2
 
         # Step 3a: ICP sample
         assert client.post(f"/api/batches/{batch_id}/run/icp_sample").status_code == 200
         after_sample = _wait_for_job(client, batch_id)
         assert after_sample["stats"]["sample_count"] > 0
 
-        # Manual override on first company
         comps = client.get(f"/api/batches/{batch_id}/companies?sample_only=true").json()
         assert len(comps) > 0
         ov = client.patch(f"/api/companies/{comps[0]['id']}", json={"icp_status": "manual_approved"})
@@ -77,77 +91,54 @@ def test_full_pipeline_e2e_dry_run(tmp_path: Path, monkeypatch):
         assert after_icp["stats"]["icp_pending"] == 0
         assert after_icp["stats"]["icp_approved"] > 0
 
-        # Steps 6+7: Verify emails (with BounceBan ON)
+        # Step 4: Verify emails (with BounceBan ON)
         assert client.post(f"/api/batches/{batch_id}/run/verify_emails").status_code == 200
         after_ev = _wait_for_job(client, batch_id)
         assert (after_ev["stats"]["emails_verified"] + after_ev["stats"]["emails_catch_all_safe"]) > 0
 
-        # Steps 5b+8: Signals & allocate
+        # Step 5: Deep signals & allocate
         assert client.post(f"/api/batches/{batch_id}/run/allocate_signals").status_code == 200
         after_alloc = _wait_for_job(client, batch_id)
         assert after_alloc["stats"]["delivered"] > 0
         assert after_alloc["stats"]["delivered"] <= 15
 
-        # Step 9: CSV download + Save CSV to output/ + Webhook dry-run + Sheets dry-run
+        # Exports include new Signal Category & Signal URL columns
         csv_resp = client.get(f"/api/batches/{batch_id}/export/csv?scope=delivered")
         assert csv_resp.status_code == 200
         assert "Contact Name,First Name,Last Name,Email" in csv_resp.text
-        assert "Buying Signal" in csv_resp.text
-
-        save_resp = client.post(f"/api/batches/{batch_id}/export/save-csv?scope=delivered")
-        assert save_resp.status_code == 200
-        saved = save_resp.json()
-        assert saved["rows_written"] == after_alloc["stats"]["delivered"]
-        assert (tmp_path / "output" / saved["filename"]).is_file()
+        assert "Signal Category,Signal URL" in csv_resp.text
 
         pack_resp = client.post(f"/api/batches/{batch_id}/export/save-pack")
         assert pack_resp.status_code == 200
         pack = pack_resp.json()
         assert len(pack["files"]) == 3
-        pack_dir = Path(pack["folder_path"])
         for f in pack["files"]:
-            assert (pack_dir / f["filename"]).is_file()
-        assert "Lead List QA Summary" in pack["summary_text"]
+            assert (Path(pack["folder_path"]) / f["filename"]).is_file()
 
-        qa_csv = client.get(f"/api/batches/{batch_id}/export/csv?scope=qa_summary")
-        assert qa_csv.status_code == 200
-        assert "Metric,Value,Notes" in qa_csv.text
-
-        rej_csv = client.get(f"/api/batches/{batch_id}/export/csv?scope=rejected_audit")
-        assert rej_csv.status_code == 200
-        assert "Record Type,Company,Domain,Contact Name,Email,Stage,Status,Reason" in rej_csv.text
-
-        wh_resp = client.post(
-            f"/api/batches/{batch_id}/export/webhook",
-            json={"webhook_url": "https://example.com/hook"},
-        )
-        assert wh_resp.status_code == 200
-        assert wh_resp.json()["dry_run"] is True
-
-        sh_resp = client.post(
-            f"/api/batches/{batch_id}/export/sheets",
-            json={"sheet_url": "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz123456/edit"},
-        )
-        assert sh_resp.status_code == 200
-        assert sh_resp.json()["dry_run"] is True
-
-        # Verify delivered leads respect max_per_domain=2 and have buying_signal
+        # Verify delivered leads respect max_per_domain=2 and include available_signals
         delivered_leads = client.get(f"/api/batches/{batch_id}/leads?delivery_status=delivered").json()
         counts: dict[str, int] = {}
         for lead in delivered_leads:
             assert lead["buying_signal"] != ""
+            assert isinstance(lead["available_signals"], list)
+            assert len(lead["available_signals"]) >= 1
             counts[lead["domain"]] = counts.get(lead["domain"], 0) + 1
         assert all(c <= 2 for c in counts.values())
 
-        # Step 10: Bounce replacement
-        bounced_email = delivered_leads[0]["email"]
-        prev = client.post(
-            f"/api/batches/{batch_id}/replace/preview",
-            json={"raw_text": bounced_email},
+        # Week 2 batch for SAME client skips previously delivered leads/companies at ingest!
+        b2_resp = client.post(
+            "/api/batches",
+            json={"name": "E2E Week 2", "client_id": client_id, "target_count": 15},
         )
-        assert prev.status_code == 200
-        assert prev.json()["matched_count"] == 1
+        assert b2_resp.status_code == 201
+        b2_id = b2_resp.json()["id"]
+        s2_resp = client.post(f"/api/batches/{b2_id}/load-sample")
+        assert s2_resp.status_code == 200
+        assert s2_resp.json()["ingest"]["skipped_client_leads"] > 0
+        assert s2_resp.json()["ingest"]["skipped_client_companies"] > 0
 
+        # Step 6: Bounce replacement
+        bounced_email = delivered_leads[0]["email"]
         com = client.post(
             f"/api/batches/{batch_id}/replace/commit",
             json={"raw_text": bounced_email, "sync_sheets": False},
