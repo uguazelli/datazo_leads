@@ -32,9 +32,13 @@ from app.pipeline.email_verify import run_verify_emails
 from app.pipeline.export import (
     DEFAULT_WEBHOOK_MAPPING,
     build_csv,
+    build_qa_summary_csv,
+    build_qa_summary_rows,
+    build_rejected_audit_csv,
     export_to_google_sheets,
     export_to_webhook,
     save_csv_to_output,
+    save_delivery_pack_to_output,
 )
 from app.pipeline.icp_ai import run_icp_classification
 from app.pipeline.ingest import decode_csv_bytes, ingest_apollo_csv
@@ -636,13 +640,18 @@ def api_patch_lead(lead_id: int, body: LeadPatch) -> dict[str, Any]:
 
 @app.get("/api/batches/{batch_id}/export/csv")
 def api_export_csv(batch_id: int, scope: str = Query(default="delivered")) -> Response:
-    if scope not in ("delivered", "reserve", "replacements", "all_valid"):
+    if scope not in ("delivered", "reserve", "replacements", "all_valid", "qa_summary", "rejected_audit"):
         raise HTTPException(status_code=400, detail="Invalid scope.")
     with db_session() as conn:
         batch = conn.execute("SELECT name FROM batches WHERE id = ?", (batch_id,)).fetchone()
         if batch is None:
             raise HTTPException(status_code=404, detail="Batch not found.")
-        csv_text = build_csv(conn, batch_id, scope=scope)
+        if scope == "qa_summary":
+            csv_text = build_qa_summary_csv(conn, batch_id)
+        elif scope == "rejected_audit":
+            csv_text, _ = build_rejected_audit_csv(conn, batch_id)
+        else:
+            csv_text = build_csv(conn, batch_id, scope=scope)
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in batch["name"]).strip("_") or f"batch_{batch_id}"
     filename = f"datazo_{safe_name}_{scope}.csv"
     return Response(
@@ -652,9 +661,28 @@ def api_export_csv(batch_id: int, scope: str = Query(default="delivered")) -> Re
     )
 
 
+@app.get("/api/batches/{batch_id}/export/qa-text")
+def api_export_qa_text(batch_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        try:
+            _, summary_text = build_qa_summary_rows(conn, batch_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"summary_text": summary_text}
+
+
+@app.post("/api/batches/{batch_id}/export/save-pack")
+def api_save_delivery_pack(batch_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        try:
+            return save_delivery_pack_to_output(conn, batch_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.post("/api/batches/{batch_id}/export/save-csv")
 def api_save_csv_output(batch_id: int, scope: str = Query(default="delivered")) -> dict[str, Any]:
-    if scope not in ("delivered", "reserve", "replacements", "all_valid"):
+    if scope not in ("delivered", "reserve", "replacements", "all_valid", "qa_summary", "rejected_audit"):
         raise HTTPException(status_code=400, detail="Invalid scope.")
     with db_session() as conn:
         try:

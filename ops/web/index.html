@@ -452,12 +452,15 @@
                 </div>
               </div>
               <div class="btn-row">
-                <button id="saveOutputCsvBtn" class="btn btn-primary" type="button">Save CSV to folder</button>
-                <a id="dlDeliveredBtn" class="btn btn-secondary" href="#" download>Download CSV</a>
+                <button id="savePackBtn" class="btn btn-primary" type="button">Save 3-file pack</button>
+                <button id="copyQaTextBtn" class="btn btn-secondary" type="button">Copy QA summary</button>
+                <a id="dlDeliveredBtn" class="btn btn-quiet" href="#" download>Client CSV</a>
+                <a id="dlQaBtn" class="btn btn-quiet" href="#" download>QA Summary CSV</a>
+                <a id="dlRejectedBtn" class="btn btn-quiet" href="#" download title="Internal audit only — do not send by default">Rejected (internal)</a>
                 <a id="dlReserveBtn" class="btn btn-quiet" href="#" download>Reserve CSV</a>
               </div>
             </div>
-            <div id="saveCsvResult" class="result-note" hidden></div>
+            <div id="savePackResult" class="pack-result" hidden></div>
 
             <!-- Optional integrations neatly tucked away -->
             <div class="details-stack">

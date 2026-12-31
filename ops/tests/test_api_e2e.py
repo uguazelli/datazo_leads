@@ -100,6 +100,23 @@ def test_full_pipeline_e2e_dry_run(tmp_path: Path, monkeypatch):
         assert saved["rows_written"] == after_alloc["stats"]["delivered"]
         assert (tmp_path / "output" / saved["filename"]).is_file()
 
+        pack_resp = client.post(f"/api/batches/{batch_id}/export/save-pack")
+        assert pack_resp.status_code == 200
+        pack = pack_resp.json()
+        assert len(pack["files"]) == 3
+        pack_dir = Path(pack["folder_path"])
+        for f in pack["files"]:
+            assert (pack_dir / f["filename"]).is_file()
+        assert "Lead List QA Summary" in pack["summary_text"]
+
+        qa_csv = client.get(f"/api/batches/{batch_id}/export/csv?scope=qa_summary")
+        assert qa_csv.status_code == 200
+        assert "Metric,Value,Notes" in qa_csv.text
+
+        rej_csv = client.get(f"/api/batches/{batch_id}/export/csv?scope=rejected_audit")
+        assert rej_csv.status_code == 200
+        assert "Record Type,Company,Domain,Contact Name,Email,Stage,Status,Reason" in rej_csv.text
+
         wh_resp = client.post(
             f"/api/batches/{batch_id}/export/webhook",
             json={"webhook_url": "https://example.com/hook"},

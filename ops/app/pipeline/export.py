@@ -111,33 +111,235 @@ def build_csv(conn: sqlite3.Connection, batch_id: int, scope: str = "delivered")
     return buf.getvalue()
 
 
+QA_SUMMARY_HEADERS = ["Metric", "Value", "Notes"]
+
+REJECTED_AUDIT_HEADERS = [
+    "Record Type",
+    "Company",
+    "Domain",
+    "Contact Name",
+    "Email",
+    "Stage",
+    "Status",
+    "Reason",
+]
+
+
+def _safe_batch_slug(name: str, batch_id: int) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name).strip("_") or f"batch_{batch_id}"
+
+
+def build_qa_summary_rows(conn: sqlite3.Connection, batch_id: int) -> tuple[list[list[Any]], str]:
+    batch = conn.execute("SELECT * FROM batches WHERE id = ?", (batch_id,)).fetchone()
+    if batch is None:
+        raise ValueError("Batch not found.")
+    stats = get_batch_stats(conn, batch_id)
+    verified_total = stats["emails_verified"] + stats["emails_catch_all_safe"]
+    bad_email_total = stats["emails_invalid"] + stats["emails_risky"] + stats["emails_hard_bounced"]
+
+    rows: list[list[Any]] = [
+        ["Batch", batch["name"], ""],
+        ["Generated at (UTC)", utc_now_iso(), ""],
+        ["Target leads", batch["target_count"], f"Max {batch['max_per_domain']} per company"],
+        ["BounceBan catch-all check", "Yes" if batch["use_bounceban"] else "No", ""],
+        ["Raw rows imported", stats["raw_rows"], "Original Apollo CSV export"],
+        ["Duplicates removed", stats["duplicates"], "Email, LinkedIn, or name + domain"],
+        ["Unique leads reviewed", stats["active_leads"], "After deduplication"],
+        ["Unique websites checked", stats["unique_domains"], "DNS and HTTP status"],
+        ["Dead or parked websites removed", stats["domains_dead"], "Offline, timeout, or for-sale"],
+        ["Live websites qualified", stats["domains_alive"], "Passed website check"],
+        ["Off-ICP companies rejected (AI)", stats["icp_rejected"], "Filtered by homepage review"],
+        ["Approved ICP companies", stats["icp_approved"], "Matched target profile"],
+        ["Valid emails (Reoon safe)", stats["emails_verified"], "Confirmed deliverable"],
+        ["Catch-all safe (BounceBan)", stats["emails_catch_all_safe"], "Recovered catch-all addresses"],
+        ["Catch-all skipped", stats["emails_catch_all_unverified"], "Excluded when BounceBan is off"],
+        ["Invalid or risky emails removed", bad_email_total, "Blocked to protect sender reputation"],
+        ["Total deliverable emails", verified_total, "Safe to send"],
+        ["Delivered to client", stats["delivered"], "Included in 01_client_leads CSV"],
+        ["Backup reserve pool", stats["reserve"], "Held internally for bounce replacements"],
+        ["Hard bounces reported", stats["bounced"], "Permanently blacklisted globally"],
+        ["Replacements completed", stats["replacements_done"], "Swapped from reserve pool"],
+    ]
+
+    summary_text = (
+        f"Lead List QA Summary — {batch['name']}\n"
+        f"- Raw rows reviewed: {stats['raw_rows']}\n"
+        f"- Duplicates removed: {stats['duplicates']}\n"
+        f"- Dead or parked websites removed: {stats['domains_dead']}\n"
+        f"- Off-ICP companies rejected: {stats['icp_rejected']}\n"
+        f"- Invalid, risky, or unverified catch-all emails removed: {bad_email_total + stats['emails_catch_all_unverified']}\n"
+        f"- Final list delivered: {stats['delivered']} verified leads"
+        + (f" (+ {stats['reserve']} backup leads reserved for free bounce replacements)" if stats["reserve"] else "")
+    )
+    return rows, summary_text
+
+
+def build_qa_summary_csv(conn: sqlite3.Connection, batch_id: int) -> str:
+    rows, _ = build_qa_summary_rows(conn, batch_id)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(QA_SUMMARY_HEADERS)
+    for r in rows:
+        writer.writerow(r)
+    return buf.getvalue()
+
+
+def build_rejected_audit_csv(conn: sqlite3.Connection, batch_id: int) -> tuple[str, int]:
+    """Internal audit CSV of every rejected company and excluded lead with reason."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(REJECTED_AUDIT_HEADERS)
+    count = 0
+
+    # 1. Rejected companies (dead/parked or off-ICP)
+    comp_rows = conn.execute(
+        """
+        SELECT clean_company_name, domain, domain_status, fail_reason, icp_status, icp_score, icp_reason
+        FROM batch_companies
+        WHERE batch_id = ?
+          AND (domain_status IN ('dead', 'parked') OR icp_status IN ('rejected', 'manual_rejected'))
+        ORDER BY domain_status DESC, icp_status ASC, domain ASC
+        """,
+        (batch_id,),
+    ).fetchall()
+    for c in comp_rows:
+        if c["domain_status"] in ("dead", "parked"):
+            stage = "Website check"
+            status = c["domain_status"]
+            reason = c["fail_reason"] or "Site offline or parked"
+        else:
+            stage = "ICP qualification"
+            status = c["icp_status"]
+            score_note = f" (score {c['icp_score']}%)" if c["icp_score"] is not None else ""
+            reason = f"{c['icp_reason'] or 'Did not match ICP'}{score_note}"
+        writer.writerow(["Company", c["clean_company_name"], c["domain"], "", "", stage, status, reason])
+        count += 1
+
+    # 2. Excluded or bounced leads
+    lead_rows = conn.execute(
+        """
+        SELECT l.clean_company, l.domain, l.clean_full_name, l.email,
+               l.dedup_status, l.email_status, l.delivery_status,
+               COALESCE(c.fail_reason, '') AS domain_fail_reason,
+               COALESCE(c.icp_reason, '') AS icp_reason
+        FROM leads l
+        LEFT JOIN batch_companies c ON c.id = l.company_id
+        WHERE l.batch_id = ?
+          AND (l.delivery_status LIKE 'excluded_%' OR l.delivery_status = 'bounced')
+        ORDER BY l.delivery_status ASC, l.domain ASC, l.clean_full_name ASC
+        """,
+        (batch_id,),
+    ).fetchall()
+
+    for l in lead_rows:
+        ds = l["delivery_status"]
+        if ds == "excluded_dup":
+            stage = "Deduplication"
+            status = l["dedup_status"]
+            reason = f"Removed as {l['dedup_status'].replace('_', ' ')}"
+        elif ds == "excluded_domain":
+            stage = "Website check"
+            status = "dead_or_parked"
+            reason = l["domain_fail_reason"] or "Company website is offline or parked"
+        elif ds == "excluded_icp":
+            stage = "ICP qualification"
+            status = "off_icp"
+            reason = l["icp_reason"] or "Company did not match target ICP"
+        elif ds == "bounced":
+            stage = "Post-send bounce"
+            status = "hard_bounced"
+            reason = "Reported hard bounce (permanently blacklisted)"
+        else:
+            stage = "Email verification"
+            status = l["email_status"]
+            if status == "catch_all_unverified":
+                reason = "Catch-all domain skipped (BounceBan off)"
+            elif status == "hard_bounced":
+                reason = "Previously hard-bounced (global blacklist)"
+            elif status == "invalid":
+                reason = "Invalid or undeliverable email"
+            elif status == "risky":
+                reason = "Risky or unknown verification result"
+            else:
+                reason = f"Excluded email status: {status}"
+        writer.writerow(["Lead", l["clean_company"], l["domain"], l["clean_full_name"], l["email"], stage, status, reason])
+        count += 1
+
+    return buf.getvalue(), count
+
+
 def save_csv_to_output(conn: sqlite3.Connection, batch_id: int, scope: str = "delivered") -> dict[str, Any]:
     batch = conn.execute("SELECT name FROM batches WHERE id = ?", (batch_id,)).fetchone()
     if batch is None:
         raise ValueError("Batch not found.")
 
-    rows = fetch_export_leads(conn, batch_id, scope=scope)
-    buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(CSV_HEADERS)
-    for row in rows:
-        writer.writerow(_lead_to_csv_row(row))
-
-    safe_name = (
-        "".join(c if c.isalnum() or c in "-_" else "_" for c in batch["name"]).strip("_")
-        or f"batch_{batch_id}"
-    )
+    safe_name = _safe_batch_slug(batch["name"], batch_id)
     stamp = utc_now_iso().replace(":", "").replace("-", "")
-    filename = f"datazo_{safe_name}_{scope}_{stamp}.csv"
+
+    if scope == "qa_summary":
+        csv_text = build_qa_summary_csv(conn, batch_id)
+        rows_written = len(build_qa_summary_rows(conn, batch_id)[0])
+        filename = f"datazo_{safe_name}_qa_summary_{stamp}.csv"
+    elif scope == "rejected_audit":
+        csv_text, rows_written = build_rejected_audit_csv(conn, batch_id)
+        filename = f"datazo_{safe_name}_rejected_audit_{stamp}.csv"
+    else:
+        rows = fetch_export_leads(conn, batch_id, scope=scope)
+        csv_text = build_csv(conn, batch_id, scope=scope)
+        rows_written = len(rows)
+        filename = f"datazo_{safe_name}_{scope}_{stamp}.csv"
+
     out_file = settings.output_path / filename
-    out_file.write_text(buf.getvalue(), encoding="utf-8-sig")
+    out_file.write_text(csv_text, encoding="utf-8-sig")
 
     return {
         "filename": filename,
         "path": str(out_file),
         "scope": scope,
-        "rows_written": len(rows),
-        "message": f"Saved {len(rows)} row(s) to ops/output/{filename}",
+        "rows_written": rows_written,
+        "message": f"Saved {rows_written} row(s) to ops/output/{filename}",
+    }
+
+
+def save_delivery_pack_to_output(conn: sqlite3.Connection, batch_id: int) -> dict[str, Any]:
+    """Saves all 3 CSV files into ops/output/<batch>_<timestamp>/."""
+    batch = conn.execute("SELECT name FROM batches WHERE id = ?", (batch_id,)).fetchone()
+    if batch is None:
+        raise ValueError("Batch not found.")
+
+    safe_name = _safe_batch_slug(batch["name"], batch_id)
+    stamp = utc_now_iso().replace(":", "").replace("-", "")
+    pack_dir = settings.output_path / f"{safe_name}_{stamp}"
+    pack_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Client leads CSV (send to client)
+    client_rows = fetch_export_leads(conn, batch_id, scope="delivered")
+    client_csv = build_csv(conn, batch_id, scope="delivered")
+    client_file = f"01_client_leads_{safe_name}.csv"
+    (pack_dir / client_file).write_text(client_csv, encoding="utf-8-sig")
+
+    # 2. Client QA summary CSV (send to client)
+    qa_rows, summary_text = build_qa_summary_rows(conn, batch_id)
+    qa_csv = build_qa_summary_csv(conn, batch_id)
+    qa_file = f"02_client_qa_summary_{safe_name}.csv"
+    (pack_dir / qa_file).write_text(qa_csv, encoding="utf-8-sig")
+
+    # 3. Internal rejected audit CSV (do NOT send by default)
+    rejected_csv, rejected_count = build_rejected_audit_csv(conn, batch_id)
+    rejected_file = f"03_internal_rejected_audit_{safe_name}.csv"
+    (pack_dir / rejected_file).write_text(rejected_csv, encoding="utf-8-sig")
+
+    folder_label = f"ops/output/{pack_dir.name}"
+    return {
+        "folder": folder_label,
+        "folder_path": str(pack_dir),
+        "summary_text": summary_text,
+        "files": [
+            {"filename": client_file, "label": "Send to client", "rows": len(client_rows), "scope": "delivered"},
+            {"filename": qa_file, "label": "Send to client", "rows": len(qa_rows), "scope": "qa_summary"},
+            {"filename": rejected_file, "label": "Keep internal (do not send)", "rows": rejected_count, "scope": "rejected_audit"},
+        ],
+        "message": f"Saved 3 files to {folder_label}/",
     }
 
 

@@ -433,6 +433,8 @@ function renderWorkspace() {
 
   // Export links & fields
   $('dlDeliveredBtn').href = `/api/batches/${b.id}/export/csv?scope=delivered`;
+  $('dlQaBtn').href = `/api/batches/${b.id}/export/csv?scope=qa_summary`;
+  $('dlRejectedBtn').href = `/api/batches/${b.id}/export/csv?scope=rejected_audit`;
   $('dlReserveBtn').href = `/api/batches/${b.id}/export/csv?scope=reserve`;
   $('dlReplBtn').href = `/api/batches/${b.id}/export/csv?scope=replacements`;
   $('expSheetUrl').value = b.sheet_url || '';
@@ -1048,20 +1050,45 @@ document.addEventListener('DOMContentLoaded', async () => {
   wireFilterGroup('leadFilters', 'leadFilter', loadLeads);
   wireSearch('leadSearch', 'leadQuery', loadLeads);
 
-  // Export CSV to ops/output/
-  $('saveOutputCsvBtn').addEventListener('click', async () => {
+  // Save 3-file delivery pack to ops/output/<batch>_<timestamp>/
+  $('savePackBtn').addEventListener('click', async () => {
     if (!state.activeBatch) return;
-    const out = $('saveCsvResult');
+    const out = $('savePackResult');
     out.hidden = false;
-    out.textContent = 'Saving...';
+    out.innerHTML = '<div class="pack-folder">Saving 3 files...</div>';
     try {
-      const res = await api(`/api/batches/${state.activeBatch.id}/export/save-csv?scope=delivered`, {
+      const res = await api(`/api/batches/${state.activeBatch.id}/export/save-pack`, {
         method: 'POST',
       });
-      out.textContent = res.message;
+      const rowsHtml = res.files
+        .map((f) => {
+          const isInternal = f.scope === 'rejected_audit';
+          return `
+            <div class="pack-file-row">
+              <span class="mono">${esc(f.filename)}</span>
+              <div class="btn-row">
+                <span class="cell-sub mono">${f.rows} rows</span>
+                <span class="tag ${isInternal ? 'tag-amber' : 'tag-green'}">${esc(f.label)}</span>
+              </div>
+            </div>`;
+        })
+        .join('');
+      out.innerHTML = `<div class="pack-folder">Saved to <code>${esc(res.folder)}/</code></div>${rowsHtml}`;
       toast(res.message);
     } catch (err) {
-      out.textContent = err.message;
+      out.innerHTML = `<div class="pack-folder" style="color:#B91C1C">${esc(err.message)}</div>`;
+      toast(err.message, true);
+    }
+  });
+
+  // Copy plain-text QA summary for client email / WhatsApp
+  $('copyQaTextBtn').addEventListener('click', async () => {
+    if (!state.activeBatch) return;
+    try {
+      const res = await api(`/api/batches/${state.activeBatch.id}/export/qa-text`);
+      await navigator.clipboard.writeText(res.summary_text);
+      toast('QA summary copied to clipboard.');
+    } catch (err) {
       toast(err.message, true);
     }
   });
