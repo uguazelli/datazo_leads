@@ -151,14 +151,15 @@ async def _classify_via_openrouter(
             "OPENROUTER_API_KEY is not configured in ops/.env. Enable Test Mode or add your key."
         )
 
-    excerpt = (comp.get("homepage_excerpt") or "").strip()
+    excerpt = ""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT homepage_text FROM domains_cache WHERE domain = %s", (comp["domain"],)
+        ).fetchone()
+        if row and row["homepage_text"]:
+            excerpt = str(row["homepage_text"]).strip()[:4000]
     if not excerpt:
-        with db_session() as conn:
-            row = conn.execute(
-                "SELECT homepage_text FROM domains_cache WHERE domain = %s", (comp["domain"],)
-            ).fetchone()
-            if row and row["homepage_text"]:
-                excerpt = row["homepage_text"][:3500]
+        excerpt = (comp.get("homepage_excerpt") or "").strip()[:4000]
 
     user_prompt = (
         f"Target ICP:\n{icp_prompt or 'Active B2B companies with a live website'}\n\n"
@@ -168,11 +169,11 @@ async def _classify_via_openrouter(
         f"Industry (Apollo): {comp.get('industry') or 'Unknown'}\n"
         f"Employees (Apollo): {comp.get('employees') or 'Unknown'}\n"
         f"Website title: {comp.get('page_title') or 'N/A'}\n"
-        f"Homepage text:\n{excerpt or '(Protected by WAF — evaluate using name, domain, and industry)'}"
+        f"Homepage text:\n{excerpt or '(Website text unavailable — evaluate using name, domain, title, and industry)'}"
     )
 
     url = f"{settings.openrouter_base_url.rstrip('/')}/chat/completions"
-    payload = {
+    payload: dict[str, Any] = {
         "model": settings.openrouter_model,
         "temperature": 0.1,
         "response_format": {"type": "json_object"},
@@ -181,6 +182,9 @@ async def _classify_via_openrouter(
             {"role": "user", "content": user_prompt},
         ],
     }
+    if settings.openrouter_disable_reasoning:
+        payload["reasoning"] = {"enabled": False}
+
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -188,11 +192,41 @@ async def _classify_via_openrouter(
         "X-Title": "Datazo Ops",
     }
 
-    resp = await client.post(url, json=payload, headers=headers)
-    if resp.status_code == 400 and "response_format" in resp.text:
-        payload.pop("response_format", None)
-        resp = await client.post(url, json=payload, headers=headers)
+    resp: httpx.Response | None = None
+    transient_attempts = 0
+    for _ in range(5):
+        try:
+            resp = await client.post(url, json=payload, headers=headers)
+        except httpx.TimeoutException:
+            transient_attempts += 1
+            if transient_attempts > 2:
+                raise
+            await asyncio.sleep(0.8 * transient_attempts)
+            continue
 
+        if resp.status_code == 400:
+            err_low = (resp.text or "").lower()
+            dropped_param = False
+            if "response_format" in payload and "response_format" in err_low:
+                payload.pop("response_format", None)
+                dropped_param = True
+            if "reasoning" in payload and "reasoning" in err_low:
+                payload.pop("reasoning", None)
+                dropped_param = True
+            if dropped_param:
+                continue
+
+        if resp.status_code in (429, 500, 502, 503, 504):
+            transient_attempts += 1
+            if transient_attempts > 2:
+                break
+            await asyncio.sleep(0.8 * transient_attempts)
+            continue
+
+        break
+
+    if resp is None:
+        raise RuntimeError("OpenRouter request failed without a response.")
     if resp.status_code >= 400:
         raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {resp.text[:240]}")
 
@@ -263,7 +297,12 @@ async def run_icp_classification(ctx: JobContext, mode: str = "sample", sample_s
         )
 
     mode_label = f"sample ({len(companies)})" if mode == "sample" else f"remaining ({len(companies)})"
-    engine = "test mode (local heuristic)" if dry_run else f"OpenRouter ({settings.openrouter_model})"
+    fast_suffix = ", fast mode" if settings.openrouter_disable_reasoning else ""
+    engine = (
+        "test mode (local heuristic)"
+        if dry_run
+        else f"OpenRouter ({settings.openrouter_model}{fast_suffix})"
+    )
     await ctx.set_total(len(companies), f"Qualifying {mode_label} via {engine} [lang={signal_language}]...")
 
     sem = asyncio.Semaphore(8)

@@ -1,6 +1,6 @@
 # Spec 002 — Firecrawl Fail-Only Fallback, Extraction Fixes & DeepSeek Flash (No Reasoning)
 
-**Status:** Proposed  
+**Status:** Implemented  
 **Branch:** `feat/002-firecrawl-fallback-deepseek`  
 **Scope:** Step 2 website extraction & fallback (`domains.py`, `firecrawl.py`), Step 3 ICP classification (`icp_ai.py`), additive Postgres tracking (`db.py`), and minimal UI visibility (`index.html`, `app.js`).
 

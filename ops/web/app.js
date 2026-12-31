@@ -18,7 +18,7 @@ const state = {
   replacePreviewText: '',
 };
 
-const COST_PER_ICP = 0.0005;
+const COST_PER_ICP = 0.0004;
 const COST_PER_REOON = 0.001;
 const COST_PER_BOUNCEBAN = 0.008;
 
@@ -293,7 +293,18 @@ function renderSettingsDialog() {
   const items = [
     { name: `Database (${i.database?.engine || 'postgresql'})`, ok: Boolean(i.database?.configured), hint: 'DATABASE_URL' },
     { name: 'Basic Auth (VPS protection)', ok: Boolean(i.basic_auth?.enabled), hint: i.basic_auth?.enabled ? 'Enabled via BASIC_AUTH_USER' : 'Optional: set BASIC_AUTH_USER/PASSWORD' },
-    { name: `OpenRouter (${i.openrouter.model})`, ok: i.openrouter.configured, hint: 'OPENROUTER_API_KEY' },
+    {
+      name: `OpenRouter (${i.openrouter.model}${i.openrouter.disable_reasoning ? ', fast mode' : ''})`,
+      ok: i.openrouter.configured,
+      hint: 'OPENROUTER_API_KEY',
+    },
+    {
+      name: `Firecrawl (${i.firecrawl?.self_hosted ? 'self-hosted' : 'Cloud'}, ${i.firecrawl?.mode || 'fallback'})`,
+      ok: Boolean(i.firecrawl?.enabled),
+      hint: i.firecrawl?.self_hosted
+        ? i.firecrawl.base_url
+        : 'Optional fail-only fallback: FIRECRAWL_API_KEY',
+    },
     { name: `Reoon Email Verifier (${i.reoon.mode})`, ok: i.reoon.configured, hint: 'REOON_API_KEY' },
     { name: 'BounceBan (optional catch-all check)', ok: i.bounceban.configured, hint: 'BOUNCEBAN_API_KEY' },
     { name: 'SearchApi (optional Google Ads Transparency)', ok: Boolean(i.searchapi?.configured), hint: 'SEARCHAPI_API_KEY' },
@@ -848,6 +859,7 @@ async function loadDomains() {
           : c.domain_status === 'pending'
           ? '<span class="tag">Waiting</span>'
           : `<span class="tag tag-red">${esc(c.domain_status === 'parked' ? 'Parked' : 'Offline')}</span>`;
+      const jsBadge = c.scrape_source === 'firecrawl' ? ' <span class="tag tag-teal">JS rendered</span>' : '';
       const techs = (c.tech_stack || []).slice(0, 4).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
       const jobsTag = c.has_open_jobs ? `<span class="tag tag-blue">${ICONS.briefcase}<span>${esc(c.jobs_snippet || 'Hiring')}</span></span>` : '';
       const reasonCls = c.domain_status === 'skipped_client' ? 'text-amber' : 'text-danger';
@@ -858,7 +870,7 @@ async function loadDomains() {
             <div class="cell-sub mono">${esc(c.domain)}</div>
           </td>
           <td>
-            ${statusBadge}
+            ${statusBadge}${jsBadge}
             ${c.fail_reason ? `<div class="cell-sub ${reasonCls}">${esc(c.fail_reason)}</div>` : ''}
           </td>
           <td>
