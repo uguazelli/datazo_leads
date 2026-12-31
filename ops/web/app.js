@@ -13,6 +13,16 @@ const state = {
   replacePreviewText: '',
 };
 
+const COST_PER_ICP = 0.0005;
+const COST_PER_REOON = 0.001;
+const COST_PER_BOUNCEBAN = 0.008;
+
+function formatUsd(amount) {
+  if (!amount || amount <= 0) return '$0.00';
+  if (amount < 0.01) return '<$0.01';
+  return `$${amount.toFixed(2)}`;
+}
+
 const $ = (id) => document.getElementById(id);
 
 function esc(value) {
@@ -320,6 +330,21 @@ function renderStats(stats) {
     stepBtn.classList.toggle('is-done', isDone);
     stepBtn.querySelector('.step-circle').textContent = isDone ? '✓' : String(i);
   }
+
+  // Cost badges & live remaining estimate
+  const est = stats.estimated_credits || {};
+  const icpCalls = est.icp_calls ?? 0;
+  const reoonCalls = est.mv_calls ?? 0;
+  const bbCalls = state.activeBatch?.use_bounceban ? (est.bb_calls ?? 0) : 0;
+  const icpCost = icpCalls * COST_PER_ICP;
+  const emailCost = reoonCalls * COST_PER_REOON + bbCalls * COST_PER_BOUNCEBAN;
+  const totalEst = icpCost + emailCost;
+
+  $('railCost3').textContent = icpCalls > 0 ? `Paid ~${formatUsd(icpCost)}` : 'Paid';
+  $('railCost4').textContent = (reoonCalls + bbCalls) > 0 ? `Paid ~${formatUsd(emailCost)}` : 'Paid';
+  $('batchCostEstimate').textContent = state.health?.dry_run
+    ? `Est. in Live mode: ~${formatUsd(totalEst)} (Test mode: $0)`
+    : `Est. remaining: ${totalEst > 0 ? '~' : ''}${formatUsd(totalEst)}`;
 
   // Step 1
   $('importStatsRow').hidden = stats.raw_rows === 0;
@@ -813,6 +838,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       state.health.dry_run = res.dry_run;
       updateDryRunUI(res.dry_run);
+      if (state.activeBatch?.stats) renderStats(state.activeBatch.stats);
       toast(res.dry_run ? 'Test mode on (no API credits used).' : 'Live mode on. Real APIs will be called.');
     } catch (err) {
       toast(err.message, true);

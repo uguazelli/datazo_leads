@@ -349,15 +349,80 @@ code {
 .btn-row-center { justify-content: center; }
 
 /* Focal Element: Connected 6-Step Journey Rail */
-.journey-rail {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+.journey-card {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+.journey-rail {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   padding: 8px;
   gap: 6px;
-  margin-bottom: 18px;
+}
+
+.step-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.step-cost {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.step-cost-free {
+  background: var(--surface-hover);
+  color: var(--ink-muted);
+}
+
+.step-cost-paid {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border: 1px solid var(--amber-line);
+}
+
+.journey-cost-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-muted);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.cost-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.cost-total-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cost-estimate {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
 }
 
 .journey-step {

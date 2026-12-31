@@ -69,49 +69,80 @@
         </header>
 
         <!-- 6-Step Guided Journey Rail (focal element) -->
-        <div class="journey-rail" role="tablist" aria-label="Pipeline steps">
-          <button type="button" role="tab" class="journey-step" id="tab-step-1" data-step="1" aria-selected="true">
-            <span class="step-circle" aria-hidden="true">1</span>
-            <span class="step-info">
-              <span class="step-name">Import</span>
-              <span class="step-count" id="railCount1">No file yet</span>
-            </span>
-          </button>
-          <button type="button" role="tab" class="journey-step" id="tab-step-2" data-step="2" aria-selected="false">
-            <span class="step-circle" aria-hidden="true">2</span>
-            <span class="step-info">
-              <span class="step-name">Websites</span>
-              <span class="step-count" id="railCount2">Waiting</span>
-            </span>
-          </button>
-          <button type="button" role="tab" class="journey-step" id="tab-step-3" data-step="3" aria-selected="false">
-            <span class="step-circle" aria-hidden="true">3</span>
-            <span class="step-info">
-              <span class="step-name">Qualify</span>
-              <span class="step-count" id="railCount3">Waiting</span>
-            </span>
-          </button>
-          <button type="button" role="tab" class="journey-step" id="tab-step-4" data-step="4" aria-selected="false">
-            <span class="step-circle" aria-hidden="true">4</span>
-            <span class="step-info">
-              <span class="step-name">Emails</span>
-              <span class="step-count" id="railCount4">Waiting</span>
-            </span>
-          </button>
-          <button type="button" role="tab" class="journey-step" id="tab-step-5" data-step="5" aria-selected="false">
-            <span class="step-circle" aria-hidden="true">5</span>
-            <span class="step-info">
-              <span class="step-name">Export</span>
-              <span class="step-count" id="railCount5">Waiting</span>
-            </span>
-          </button>
-          <button type="button" role="tab" class="journey-step" id="tab-step-6" data-step="6" aria-selected="false">
-            <span class="step-circle" aria-hidden="true">6</span>
-            <span class="step-info">
-              <span class="step-name">Bounces</span>
-              <span class="step-count" id="railCount6">0 reported</span>
-            </span>
-          </button>
+        <div class="journey-card">
+          <div class="journey-rail" role="tablist" aria-label="Pipeline steps">
+            <button type="button" role="tab" class="journey-step" id="tab-step-1" data-step="1" aria-selected="true">
+              <span class="step-circle" aria-hidden="true">1</span>
+              <span class="step-info">
+                <span class="step-top-row">
+                  <span class="step-name">Import</span>
+                  <span class="step-cost step-cost-free">Free</span>
+                </span>
+                <span class="step-count" id="railCount1">No file yet</span>
+              </span>
+            </button>
+            <button type="button" role="tab" class="journey-step" id="tab-step-2" data-step="2" aria-selected="false">
+              <span class="step-circle" aria-hidden="true">2</span>
+              <span class="step-info">
+                <span class="step-top-row">
+                  <span class="step-name">Websites</span>
+                  <span class="step-cost step-cost-free">Free</span>
+                </span>
+                <span class="step-count" id="railCount2">Waiting</span>
+              </span>
+            </button>
+            <button type="button" role="tab" class="journey-step" id="tab-step-3" data-step="3" aria-selected="false">
+              <span class="step-circle" aria-hidden="true">3</span>
+              <span class="step-info">
+                <span class="step-top-row">
+                  <span class="step-name">Qualify</span>
+                  <span class="step-cost step-cost-paid" id="railCost3">Paid</span>
+                </span>
+                <span class="step-count" id="railCount3">Waiting</span>
+              </span>
+            </button>
+            <button type="button" role="tab" class="journey-step" id="tab-step-4" data-step="4" aria-selected="false">
+              <span class="step-circle" aria-hidden="true">4</span>
+              <span class="step-info">
+                <span class="step-top-row">
+                  <span class="step-name">Emails</span>
+                  <span class="step-cost step-cost-paid" id="railCost4">Paid</span>
+                </span>
+                <span class="step-count" id="railCount4">Waiting</span>
+              </span>
+            </button>
+            <button type="button" role="tab" class="journey-step" id="tab-step-5" data-step="5" aria-selected="false">
+              <span class="step-circle" aria-hidden="true">5</span>
+              <span class="step-info">
+                <span class="step-top-row">
+                  <span class="step-name">Export</span>
+                  <span class="step-cost step-cost-free">Free</span>
+                </span>
+                <span class="step-count" id="railCount5">Waiting</span>
+              </span>
+            </button>
+            <button type="button" role="tab" class="journey-step" id="tab-step-6" data-step="6" aria-selected="false">
+              <span class="step-circle" aria-hidden="true">6</span>
+              <span class="step-info">
+                <span class="step-top-row">
+                  <span class="step-name">Bounces</span>
+                  <span class="step-cost step-cost-free">Free</span>
+                </span>
+                <span class="step-count" id="railCount6">0 reported</span>
+              </span>
+            </button>
+          </div>
+          <div class="journey-cost-bar" role="note" aria-label="Estimated step costs">
+            <div class="cost-legend">
+              <span><strong>Free:</strong> Import, Websites, Export, Bounces.</span>
+              <span><strong>Paid:</strong> Qualify (~$0.0005/company via OpenRouter), Emails (~$0.001/email via Reoon, ~$0.008/catch-all via BounceBan).</span>
+            </div>
+            <div class="cost-total-wrap">
+              <span id="batchCostEstimate" class="cost-estimate mono">Est. remaining: $0.00</span>
+              <button type="button" class="tip-btn" data-tip-for="tip-cost" popovertarget="tip-cost" popovertargetaction="show" aria-label="About cost estimates">?</button>
+              <div id="tip-cost" popover="hint" class="tip-pop">These estimates use average pay-as-you-go API rates for remaining uncached items. Actual cost depends on your OpenRouter model, Reoon plan, and BounceBan credits. Websites and emails already in the 30-day shared cache cost $0.</div>
+            </div>
+          </div>
         </div>
 
         <!-- Live Progress Strip (shown while running or on error) -->
