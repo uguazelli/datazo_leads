@@ -14,6 +14,9 @@ def _default_output_dir() -> str:
     return str(Path(__file__).resolve().parent.parent / "output")
 
 
+DEFAULT_FIRECRAWL_BASE_URL = "https://api.firecrawl.dev/v2"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -36,6 +39,13 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     openrouter_model: str = "google/gemini-2.5-flash"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_disable_reasoning: bool = True
+
+    firecrawl_api_key: str = ""
+    firecrawl_base_url: str = DEFAULT_FIRECRAWL_BASE_URL
+    firecrawl_mode: str = "fallback"
+    firecrawl_concurrency: int = 4
+    firecrawl_timeout_seconds: float = 25.0
 
     reoon_api_key: str = ""
     reoon_mode: str = "power"
@@ -60,6 +70,24 @@ class Settings(BaseSettings):
     @property
     def basic_auth_enabled(self) -> bool:
         return bool(self.basic_auth_user.strip() and self.basic_auth_password.strip())
+
+    @property
+    def firecrawl_normalized_mode(self) -> str:
+        mode = self.firecrawl_mode.strip().lower()
+        return mode if mode in ("off", "fallback", "always") else "fallback"
+
+    @property
+    def firecrawl_is_self_hosted(self) -> bool:
+        base = self.firecrawl_base_url.strip().rstrip("/")
+        return bool(base) and base != DEFAULT_FIRECRAWL_BASE_URL.rstrip("/")
+
+    @property
+    def firecrawl_configured(self) -> bool:
+        return bool(self.firecrawl_api_key.strip()) or self.firecrawl_is_self_hosted
+
+    @property
+    def firecrawl_enabled(self) -> bool:
+        return self.firecrawl_configured and self.firecrawl_normalized_mode != "off"
 
 
 settings = Settings()
@@ -92,6 +120,14 @@ def get_integrations_status() -> dict[str, Any]:
             "configured": bool(settings.openrouter_api_key.strip()),
             "model": settings.openrouter_model,
             "base_url": settings.openrouter_base_url,
+            "disable_reasoning": bool(settings.openrouter_disable_reasoning),
+        },
+        "firecrawl": {
+            "configured": settings.firecrawl_configured,
+            "enabled": settings.firecrawl_enabled,
+            "mode": settings.firecrawl_normalized_mode,
+            "self_hosted": settings.firecrawl_is_self_hosted,
+            "base_url": settings.firecrawl_base_url.strip(),
         },
         "reoon": {
             "configured": bool(settings.reoon_api_key.strip()),

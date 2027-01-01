@@ -167,6 +167,7 @@ SCHEMA_STATEMENTS: list[str] = [
         careers_url TEXT NOT NULL DEFAULT '',
         has_open_jobs BOOLEAN NOT NULL DEFAULT FALSE,
         jobs_snippet TEXT NOT NULL DEFAULT '',
+        scrape_source TEXT NOT NULL DEFAULT 'http',
         checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
@@ -216,6 +217,7 @@ SCHEMA_STATEMENTS: list[str] = [
         careers_url TEXT NOT NULL DEFAULT '',
         has_open_jobs BOOLEAN NOT NULL DEFAULT FALSE,
         jobs_snippet TEXT NOT NULL DEFAULT '',
+        scrape_source TEXT NOT NULL DEFAULT 'http',
         website_hook TEXT NOT NULL DEFAULT '',
         open_jobs_json JSONB NOT NULL DEFAULT '[]'::jsonb,
         open_jobs_count INTEGER NOT NULL DEFAULT 0,
@@ -341,6 +343,8 @@ MIGRATION_STATEMENTS: list[str] = [
     "ALTER TABLE clients ADD COLUMN IF NOT EXISTS signal_keywords TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE clients ADD COLUMN IF NOT EXISTS signal_language TEXT NOT NULL DEFAULT 'en'",
     "ALTER TABLE batches ADD COLUMN IF NOT EXISTS signal_language TEXT NOT NULL DEFAULT 'en'",
+    "ALTER TABLE domains_cache ADD COLUMN IF NOT EXISTS scrape_source TEXT NOT NULL DEFAULT 'http'",
+    "ALTER TABLE batch_companies ADD COLUMN IF NOT EXISTS scrape_source TEXT NOT NULL DEFAULT 'http'",
     "ALTER TABLE batch_companies ADD COLUMN IF NOT EXISTS website_hook TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE batch_companies ADD COLUMN IF NOT EXISTS open_jobs_json JSONB NOT NULL DEFAULT '[]'::jsonb",
     "ALTER TABLE batch_companies ADD COLUMN IF NOT EXISTS open_jobs_count INTEGER NOT NULL DEFAULT 0",
@@ -619,6 +623,7 @@ def get_batch_stats(conn: psycopg.Connection, batch_id: int) -> dict[str, Any]:
             COUNT(*) FILTER (WHERE domain_status = 'alive') AS domains_alive,
             COUNT(*) FILTER (WHERE domain_status IN ('dead', 'parked')) AS domains_dead,
             COUNT(*) FILTER (WHERE domain_status = 'parked') AS domains_parked,
+            COUNT(*) FILTER (WHERE scrape_source = 'firecrawl') AS domains_firecrawl_rescued,
             COUNT(*) FILTER (WHERE domain_status = 'skipped_client') AS client_companies_skipped,
             COUNT(*) FILTER (WHERE domain_status = 'alive' AND icp_status IN ('approved', 'manual_approved')) AS icp_approved,
             COUNT(*) FILTER (WHERE domain_status = 'alive' AND icp_status IN ('rejected', 'manual_rejected')) AS icp_rejected,
@@ -649,6 +654,7 @@ def get_batch_stats(conn: psycopg.Connection, batch_id: int) -> dict[str, Any]:
         "domains_alive": int(comp_agg["domains_alive"] or 0),
         "domains_dead": int(comp_agg["domains_dead"] or 0),
         "domains_parked": int(comp_agg["domains_parked"] or 0),
+        "domains_firecrawl_rescued": int(comp_agg["domains_firecrawl_rescued"] or 0),
         "icp_approved": int(comp_agg["icp_approved"] or 0),
         "icp_rejected": int(comp_agg["icp_rejected"] or 0),
         "icp_pending": int(comp_agg["icp_pending"] or 0),
@@ -750,6 +756,7 @@ def serialize_company(row: dict[str, Any]) -> dict[str, Any]:
     data["open_jobs"] = ensure_json(data.get("open_jobs_json"), [])
     data["ads_details"] = ensure_json(data.get("ads_details_json"), {})
     data["has_open_jobs"] = bool(data.get("has_open_jobs"))
+    data["scrape_source"] = data.get("scrape_source") or "http"
     data["sample_selected"] = bool(data.get("sample_selected"))
     data["open_jobs_count"] = int(data.get("open_jobs_count") or 0)
     data["ads_active_count"] = int(data.get("ads_active_count") or 0)
