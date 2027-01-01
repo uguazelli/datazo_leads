@@ -6,7 +6,7 @@
   <title>Datazo Ops</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -28,10 +28,10 @@
           <span class="mode-dot" aria-hidden="true"></span>
           <span id="dryRunLabel">Test mode (free)</span>
         </button>
-        <button type="button" class="tip-btn" data-tip-for="tip-mode" popovertarget="tip-mode" popovertargetaction="toggle" aria-label="About Test mode and Live mode">
+        <button type="button" class="tip-btn" data-tip-for="tip-mode" popovertarget="tip-mode" popovertargetaction="show" aria-expanded="false" aria-label="About Test mode and Live mode">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
         </button>
-        <div id="tip-mode" popover="hint" class="tip-pop">Test mode simulates website checks, AI qualification, email verification, and buying signals without spending API credits. Switch to Live mode when your keys are ready in Settings.</div>
+        <div id="tip-mode" popover="hint" role="tooltip" class="tip-pop">Test mode simulates website checks, AI qualification, email verification, and buying signals without spending API credits. Switch to Live mode when your keys are ready in Settings.</div>
       </div>
 
       <button id="newBatchBtn" class="btn btn-primary btn-block" type="button">
@@ -160,7 +160,7 @@
               <span class="step-circle" aria-hidden="true">5</span>
               <span class="step-info">
                 <span class="step-top-row">
-                  <span class="step-name">Signals &amp; export</span>
+                  <span class="step-name">Export</span>
                   <span class="step-cost step-cost-free">Free</span>
                 </span>
                 <span class="step-count mono" id="railCount5">Waiting</span>
@@ -185,10 +185,10 @@
             </div>
             <div class="cost-total-wrap">
               <span id="batchCostEstimate" class="cost-estimate mono">Est. remaining: $0.00</span>
-              <button type="button" class="tip-btn" data-tip-for="tip-cost" popovertarget="tip-cost" popovertargetaction="toggle" aria-label="About cost estimates">
+              <button type="button" class="tip-btn" data-tip-for="tip-cost" popovertarget="tip-cost" popovertargetaction="show" aria-expanded="false" aria-label="About cost estimates">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
               </button>
-              <div id="tip-cost" popover="hint" class="tip-pop">Estimates cover remaining uncached items using average pay-as-you-go rates. Cached websites (30d), emails (30d), and signals (7d) cost $0. Optional Firecrawl fallback runs only on blocked or JS-only websites and caches for 30 days.</div>
+              <div id="tip-cost" popover="hint" role="tooltip" class="tip-pop">Estimates cover remaining uncached items using average pay-as-you-go rates. Cached websites (30d), emails (30d), and signals (7d) cost $0. Optional Firecrawl fallback runs only on blocked or JS-only websites and caches for 30 days.</div>
             </div>
           </div>
         </div>
@@ -220,10 +220,10 @@
                 <h2>Import Apollo CSV</h2>
                 <p>Drop a raw CSV export to clean company names, normalize titles, remove duplicates, and block contacts already delivered to this client in earlier weeks.</p>
               </div>
-              <button type="button" class="tip-btn" data-tip-for="tip-step1" popovertarget="tip-step1" popovertargetaction="toggle" aria-label="More about importing and deduplicating">
+              <button type="button" class="tip-btn" data-tip-for="tip-step1" popovertarget="tip-step1" popovertargetaction="show" aria-expanded="false" aria-label="More about importing and deduplicating">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
               </button>
-              <div id="tip-step1" popover="hint" class="tip-pop">Same-file duplicates are matched by email, LinkedIn URL, or name + domain. When a client is linked, previously delivered people and companies are skipped immediately so Steps 2–4 spend zero credits on them.</div>
+              <div id="tip-step1" popover="hint" role="tooltip" class="tip-pop">Same-file duplicates are matched by email, LinkedIn URL, or name + domain. When a client is linked, previously delivered people and companies are skipped immediately so Steps 2–4 spend zero credits on them.</div>
             </div>
 
             <div id="step1ClientMemoryBanner" class="memory-banner" hidden>
@@ -369,14 +369,14 @@
               <summary>Edit ideal customer profile before running</summary>
               <div class="details-body">
                 <div class="form-grid-2">
-                  <label class="field">
-                    <span>Who should be approved?</span>
+                  <div class="field" data-field-req="recommended" data-field-help="Plain-English description sent to OpenRouter AI when qualifying each live homepage. Edit before running Qualify remaining to refine accuracy.">
+                    <label for="inlineIcpPrompt">Who should be approved?</label>
                     <textarea id="inlineIcpPrompt" rows="3" placeholder="e.g., B2B SaaS companies or digital agencies with 15 to 200 employees"></textarea>
-                  </label>
-                  <label class="field">
-                    <span>Who should be rejected? (comma-separated)</span>
+                  </div>
+                  <div class="field" data-field-req="optional" data-field-help="Comma-separated exclusions the AI must reject (e.g., bakery, hospital, local retail). Leave blank if your approval criteria are enough.">
+                    <label for="inlineNegIcp">Who should be rejected? (comma-separated)</label>
                     <textarea id="inlineNegIcp" rows="3" placeholder="e.g., bakery, school, nonprofit, hospital, local retail"></textarea>
-                  </label>
+                  </div>
                 </div>
                 <div class="details-actions">
                   <button type="button" class="btn btn-sm btn-primary" id="saveInlineIcpBtn">Save criteria</button>
@@ -456,10 +456,11 @@
                 <div class="option-card-copy">
                   <div class="option-card-title">
                     <span>Also check catch-all emails with BounceBan</span>
-                    <button type="button" class="tip-btn" data-tip-for="tip-catchall" popovertarget="tip-catchall" popovertargetaction="toggle" aria-label="About catch-all emails and BounceBan">
+                    <span class="req-badge req-optional">Optional</span>
+                    <button type="button" class="tip-btn" data-tip-for="tip-catchall" popovertarget="tip-catchall" popovertargetaction="show" aria-expanded="false" aria-label="About catch-all emails and BounceBan">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
                     </button>
-                    <div id="tip-catchall" popover="hint" class="tip-pop">A catch-all domain accepts mail for any address, so standard verifiers cannot confirm whether a specific inbox exists. BounceBan verifies catch-all inboxes at a higher per-email cost.</div>
+                    <div id="tip-catchall" popover="hint" role="tooltip" class="tip-pop">A catch-all domain accepts mail for any address, so standard verifiers cannot confirm whether a specific inbox exists. BounceBan verifies catch-all inboxes at a higher per-email cost.</div>
                   </div>
                   <p id="bounceBanHintText">Currently off. Catch-all emails will be skipped to keep costs low.</p>
                 </div>
@@ -495,7 +496,7 @@
 
             <div class="panel-footer" id="step4NextWrap" hidden>
               <span class="footer-note">Verified leads are ready for live signal enrichment and export</span>
-              <button type="button" class="btn btn-primary next-step-btn" data-next="5">Continue to Signals &amp; export</button>
+              <button type="button" class="btn btn-primary next-step-btn" data-next="5">Continue to Export</button>
             </div>
           </div>
         </section>
@@ -524,13 +525,14 @@
                 </div>
               </div>
               <div class="btn-row">
-                <button id="savePackBtn" class="btn btn-primary" type="button">Save 3-file pack</button>
-                <button id="copyQaTextBtn" class="btn btn-secondary" type="button">Copy QA summary</button>
-                <a id="dlDeliveredBtn" class="btn btn-quiet" href="#" download>Client CSV</a>
-                <a id="dlQaBtn" class="btn btn-quiet" href="#" download>QA CSV</a>
-                <a id="dlRejectedBtn" class="btn btn-quiet" href="#" download title="Internal audit only — do not send by default">Rejected (internal)</a>
-                <a id="dlReserveBtn" class="btn btn-quiet" href="#" download>Reserve CSV</a>
+                <button id="savePackBtn" class="btn btn-secondary" type="button" disabled>Save 3-file pack</button>
+                <button id="copyQaTextBtn" class="btn btn-secondary" type="button" disabled>Copy QA summary</button>
+                <a id="dlDeliveredBtn" class="btn btn-quiet is-disabled" href="#" download aria-disabled="true" tabindex="-1">Client CSV</a>
+                <a id="dlQaBtn" class="btn btn-quiet is-disabled" href="#" download aria-disabled="true" tabindex="-1">QA CSV</a>
+                <a id="dlRejectedBtn" class="btn btn-quiet is-disabled" href="#" download title="Internal audit only — do not send by default" aria-disabled="true" tabindex="-1">Rejected (internal)</a>
+                <a id="dlReserveBtn" class="btn btn-quiet is-disabled" href="#" download aria-disabled="true" tabindex="-1">Reserve CSV</a>
               </div>
+              <p id="exportLockedNote" class="small-note export-locked-note" hidden>Build your final list first to unlock exports.</p>
             </div>
             <div id="savePackResult" class="pack-result" hidden></div>
 
@@ -540,9 +542,12 @@
                 <div class="details-body">
                   <p class="small-note">Updates three tabs automatically: Approved Leads, Summary &amp; QA, and Replacement Log.</p>
                   <div id="saEmailHint" class="hint-note" hidden></div>
-                  <div class="inline-form-row">
-                    <input id="expSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." aria-label="Google Sheet URL or ID" />
-                    <button id="sendSheetsBtn" class="btn btn-secondary" type="button">Send to Sheets</button>
+                  <div class="field" data-field-req="optional" data-field-help="Spreadsheet URL or ID where Step 5 writes Approved Leads, Summary &amp; QA, and Replacement Log tabs. Leave blank if using CSV packs.">
+                    <label for="expSheetUrl">Google Sheet URL or ID</label>
+                    <div class="inline-form-row">
+                      <input id="expSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
+                      <button id="sendSheetsBtn" class="btn btn-secondary" type="button">Send to Sheets</button>
+                    </div>
                   </div>
                   <div id="sheetsResult" class="result-note" hidden></div>
                 </div>
@@ -552,14 +557,17 @@
                 <summary>Send via webhook JSON (optional)</summary>
                 <div class="details-body">
                   <p class="small-note">Posts delivered leads as JSON to your CRM, Zapier, Make, or n8n endpoint.</p>
-                  <div class="inline-form-row">
-                    <input id="expWebhookUrl" type="url" placeholder="https://hooks.your-crm.com/..." aria-label="Webhook URL" />
-                    <button id="sendWebhookBtn" class="btn btn-secondary" type="button">Send webhook</button>
+                  <div class="field" data-field-req="optional" data-field-help="HTTPS endpoint (CRM, Zapier, Make, n8n) that receives delivered leads as JSON. Leave blank if not pushing via webhook.">
+                    <label for="expWebhookUrl">Webhook URL</label>
+                    <div class="inline-form-row">
+                      <input id="expWebhookUrl" type="url" placeholder="https://hooks.your-crm.com/..." />
+                      <button id="sendWebhookBtn" class="btn btn-secondary" type="button">Send webhook</button>
+                    </div>
                   </div>
-                  <label class="field">
-                    <span>Field mapping (destination key to Datazo column)</span>
+                  <div class="field" data-field-req="optional" data-field-help="Maps your destination JSON keys to Datazo column names. Leave as default unless your receiving endpoint expects different field names.">
+                    <label for="expWebhookMapping">Field mapping JSON</label>
                     <textarea id="expWebhookMapping" class="mono-area" rows="5"></textarea>
-                  </label>
+                  </div>
                   <pre id="webhookResult" class="log-box" hidden></pre>
                 </div>
               </details>
@@ -593,10 +601,10 @@
                     <th>
                       <span class="th-inline">
                         <span>Buying signal</span>
-                        <button type="button" class="tip-btn" data-tip-for="tip-signal" popovertarget="tip-signal" popovertargetaction="toggle" aria-label="About buying signals">
+                        <button type="button" class="tip-btn" data-tip-for="tip-signal" popovertarget="tip-signal" popovertargetaction="show" aria-expanded="false" aria-label="About buying signals">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
                         </button>
-                        <div id="tip-signal" popover="hint" class="tip-pop">Ranked concrete outreach hook from live ATS job boards, active ads, role changes, funding, or homepage insights. Click any hook to switch alternatives or customize it.</div>
+                        <div id="tip-signal" popover="hint" role="tooltip" class="tip-pop">Ranked concrete outreach hook from live ATS job boards, active ads, role changes, funding, or homepage insights. Click any hook to switch alternatives or customize it.</div>
                       </span>
                     </th>
                     <th>Group</th>
@@ -622,10 +630,11 @@
               </label>
             </div>
 
-            <label class="field">
-              <span>Hard-bounced email addresses</span>
-              <textarea id="bounceInput" class="mono-area" rows="5" placeholder="name@company.com&#10;another@example.io"></textarea>
-            </label>
+            <div class="field" data-field-req="required" data-field-help="Paste one bounced email per line (or upload a CSV above). Required to preview or confirm Reserve replacements.">
+              <label for="bounceInput">Hard-bounced email addresses</label>
+              <textarea id="bounceInput" class="mono-area" rows="5" required data-error="err-bounceInput" placeholder="name@company.com&#10;another@example.io"></textarea>
+              <div id="err-bounceInput" class="field-error">Paste at least one bounced email address.</div>
+            </div>
 
             <div class="replace-bar">
               <div class="btn-row">
@@ -638,10 +647,12 @@
               </div>
             </div>
 
-            <label class="checkbox-row">
-              <input id="replaceSyncSheets" type="checkbox" />
-              <span>Also update the connected Google Sheet after confirming</span>
-            </label>
+            <div class="field field-check" data-field-req="optional" data-field-help="Automatically appends confirmed swaps to the Replacement Log tab if a Google Sheet is configured and connected.">
+              <label class="checkbox-row" for="replaceSyncSheets">
+                <input id="replaceSyncSheets" type="checkbox" />
+                <span>Also update the connected Google Sheet</span>
+              </label>
+            </div>
 
             <div id="replaceSummary" class="hint-note" hidden></div>
 
@@ -673,60 +684,65 @@
       </button>
     </div>
     <form id="newBatchForm" class="dialog-body">
-      <label class="field">
-        <span class="field-head-row">
-          <span>Client (retainer memory)</span>
+      <div class="field" data-field-req="recommended" data-field-help="Links this batch to a client's memory so previously delivered people and companies are skipped in Step 1. Leave as Standalone for one-off lists.">
+        <div class="field-head">
+          <label for="nbClientSelect">Client (retainer memory)</label>
           <button type="button" class="link-btn" id="quickNewClientBtn">Manage clients</button>
-        </span>
+        </div>
         <select name="client_id" id="nbClientSelect">
           <option value="">Standalone (no cross-week memory)</option>
         </select>
-      </label>
-      <label class="field">
-        <span>Batch name</span>
-        <input name="name" id="nbName" type="text" required autofocus placeholder="e.g., Acme Corp Week 2" />
-      </label>
+      </div>
+      <div class="field" data-field-req="required" data-field-help="Short label to identify this run in the sidebar (e.g., Acme Corp Week 2). Required to create the batch.">
+        <label for="nbName">Batch name</label>
+        <input name="name" id="nbName" type="text" required autofocus data-error="err-nbName" placeholder="e.g., Acme Corp Week 2" />
+        <div id="err-nbName" class="field-error">Batch name is required.</div>
+      </div>
       <div class="form-grid-3">
-        <label class="field">
-          <span>Target leads</span>
-          <input name="target_count" id="nbTarget" type="number" value="500" min="1" max="50000" />
-        </label>
-        <label class="field">
-          <span>Max per company</span>
-          <input name="max_per_domain" id="nbMaxDomain" type="number" value="2" min="1" max="20" />
-        </label>
-        <label class="field">
-          <span>Signal language</span>
+        <div class="field" data-field-req="required" data-field-help="Maximum number of verified contacts to allocate to Delivered in Step 5. Defaults to 500; extras go into Reserve backup.">
+          <label for="nbTarget">Target leads</label>
+          <input name="target_count" id="nbTarget" type="number" value="500" min="1" max="50000" required data-error="err-nbTarget" />
+          <div id="err-nbTarget" class="field-error">Enter a target between 1 and 50,000.</div>
+        </div>
+        <div class="field" data-field-req="required" data-field-help="Hard cap on how many contacts can come from the same company in this batch. Defaults to 2 to spread outreach across accounts.">
+          <label for="nbMaxDomain">Max per company</label>
+          <input name="max_per_domain" id="nbMaxDomain" type="number" value="2" min="1" max="20" required data-error="err-nbMaxDomain" />
+          <div id="err-nbMaxDomain" class="field-error">Enter a limit between 1 and 20.</div>
+        </div>
+        <div class="field" data-field-req="optional" data-field-help="Language for AI business summaries, website hooks, and buying signals in this batch. Inherits from the selected client or defaults to English (EN).">
+          <label for="nbSignalLang">Signal language</label>
           <select name="signal_language" id="nbSignalLang">
             <option value="en">English (EN)</option>
             <option value="pt-br">Português (PT-BR)</option>
           </select>
-        </label>
+        </div>
       </div>
-      <label class="field">
-        <span>Ideal customer profile (ICP)</span>
+      <div class="field" data-field-req="recommended" data-field-help="Plain-English description of companies that should pass Step 3 AI qualification. Leaving it blank uses a generic B2B filter.">
+        <label for="nbIcp">Ideal customer profile (ICP)</label>
         <textarea name="icp_prompt" id="nbIcp" rows="3" placeholder="e.g., B2B SaaS or digital agencies with 15 to 200 employees"></textarea>
-      </label>
+      </div>
 
       <details class="inline-details">
         <summary>Advanced options</summary>
         <div class="details-body">
-          <label class="field">
-            <span>Negative criteria (comma-separated)</span>
+          <div class="field" data-field-req="optional" data-field-help="Comma-separated segments or keywords to reject during Step 3 (e.g., bakery, school, nonprofit). Leave blank to reject only via your ICP prompt.">
+            <label for="nbNegIcp">Negative criteria</label>
             <input name="negative_icp" id="nbNegIcp" type="text" placeholder="e.g., bakery, school, nonprofit" />
-          </label>
-          <label class="field">
-            <span>Priority job titles (comma-separated)</span>
+          </div>
+          <div class="field" data-field-req="optional" data-field-help="Comma-separated roles ranked highest when choosing which contacts to verify and deliver per company. Leave as default for typical B2B decision-makers.">
+            <label for="nbTitles">Priority job titles</label>
             <input name="target_titles" id="nbTitles" type="text" value="Founder, CEO, VP of Sales, Head of Operations" />
-          </label>
-          <label class="field">
-            <span>Google Sheet URL or ID (optional)</span>
+          </div>
+          <div class="field" data-field-req="optional" data-field-help="Destination spreadsheet for the optional Step 5 Google Sheets export. Leave blank if exporting CSV packs locally.">
+            <label for="nbSheetUrl">Google Sheet URL or ID</label>
             <input name="sheet_url" id="nbSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
-          </label>
-          <label class="checkbox-row">
-            <input name="use_bounceban" id="nbBounceBan" type="checkbox" />
-            <span>Also check catch-all emails with BounceBan (extra cost)</span>
-          </label>
+          </div>
+          <div class="field field-check" data-field-req="optional" data-field-help="Sends catch-all emails that Reoon cannot confirm to BounceBan for a second check (~$0.008/email). Off by default to keep costs low.">
+            <label class="checkbox-row" for="nbBounceBan">
+              <input name="use_bounceban" id="nbBounceBan" type="checkbox" />
+              <span>Also check catch-all emails with BounceBan</span>
+            </label>
+          </div>
         </div>
       </details>
 
@@ -747,58 +763,63 @@
     </div>
     <form id="editRulesForm" class="dialog-body">
       <div class="form-grid-2">
-        <label class="field">
-          <span>Batch name</span>
-          <input id="cfgName" type="text" required autofocus />
-        </label>
-        <label class="field">
-          <span>Client (retainer memory)</span>
+        <div class="field" data-field-req="required" data-field-help="Short label to identify this run in the sidebar (e.g., Acme Corp Week 2). Required to save.">
+          <label for="cfgName">Batch name</label>
+          <input id="cfgName" type="text" required autofocus data-error="err-cfgName" />
+          <div id="err-cfgName" class="field-error">Batch name is required.</div>
+        </div>
+        <div class="field" data-field-req="recommended" data-field-help="Links this batch to a client's memory so previously delivered people and companies are skipped in Step 1. Leave as Standalone for one-off lists.">
+          <label for="cfgClientSelect">Client (retainer memory)</label>
           <select id="cfgClientSelect">
             <option value="">Standalone (no memory)</option>
           </select>
-        </label>
+        </div>
       </div>
       <div class="form-grid-3">
-        <label class="field">
-          <span>Target leads</span>
-          <input id="cfgTarget" type="number" min="1" max="50000" />
-        </label>
-        <label class="field">
-          <span>Max per company</span>
-          <input id="cfgMaxDomain" type="number" min="1" max="20" />
-        </label>
-        <label class="field">
-          <span>Backup buffer</span>
+        <div class="field" data-field-req="required" data-field-help="Maximum number of verified contacts to allocate to Delivered in Step 5. Defaults to 500; extras go into Reserve backup.">
+          <label for="cfgTarget">Target leads</label>
+          <input id="cfgTarget" type="number" min="1" max="50000" required data-error="err-cfgTarget" />
+          <div id="err-cfgTarget" class="field-error">Enter a target between 1 and 50,000.</div>
+        </div>
+        <div class="field" data-field-req="required" data-field-help="Hard cap on how many contacts can come from the same company in this batch. Defaults to 2 to spread outreach across accounts.">
+          <label for="cfgMaxDomain">Max per company</label>
+          <input id="cfgMaxDomain" type="number" min="1" max="20" required data-error="err-cfgMaxDomain" />
+          <div id="err-cfgMaxDomain" class="field-error">Enter a limit between 1 and 20.</div>
+        </div>
+        <div class="field" data-field-req="optional" data-field-help="Extra contacts per company verified beyond Max per company so Reserve has clean backups if top emails bounce. Defaults to 2; set to 0 to minimize Reoon credits.">
+          <label for="cfgBuffer">Backup buffer</label>
           <input id="cfgBuffer" type="number" min="0" max="10" />
-        </label>
+        </div>
       </div>
-      <label class="field">
-        <span>Signal &amp; summary language</span>
+      <div class="field" data-field-req="optional" data-field-help="Language for AI business summaries, website hooks, and buying signals in this batch. Inherits from the selected client or defaults to English (EN).">
+        <label for="cfgSignalLang">Signal language</label>
         <select id="cfgSignalLang">
           <option value="en">English (EN)</option>
           <option value="pt-br">Português (PT-BR)</option>
         </select>
-      </label>
-      <label class="field">
-        <span>Who should be approved? (Target ICP)</span>
+      </div>
+      <div class="field" data-field-req="recommended" data-field-help="Plain-English description of companies that should pass Step 3 AI qualification. Leaving it blank uses a generic B2B filter.">
+        <label for="cfgIcp">Ideal customer profile (ICP)</label>
         <textarea id="cfgIcp" rows="3"></textarea>
-      </label>
-      <label class="field">
-        <span>Who should be rejected? (comma-separated)</span>
+      </div>
+      <div class="field" data-field-req="optional" data-field-help="Comma-separated segments or keywords to reject during Step 3 (e.g., bakery, school, nonprofit). Leave blank to reject only via your ICP prompt.">
+        <label for="cfgNegIcp">Negative criteria</label>
         <textarea id="cfgNegIcp" rows="2"></textarea>
-      </label>
-      <label class="field">
-        <span>Priority job titles (comma-separated)</span>
+      </div>
+      <div class="field" data-field-req="optional" data-field-help="Comma-separated roles ranked highest when choosing which contacts to verify and deliver per company. Leave as default for typical B2B decision-makers.">
+        <label for="cfgTitles">Priority job titles</label>
         <input id="cfgTitles" type="text" />
-      </label>
-      <label class="field">
-        <span>Google Sheet URL or ID (optional)</span>
+      </div>
+      <div class="field" data-field-req="optional" data-field-help="Destination spreadsheet for the optional Step 5 Google Sheets export. Leave blank if exporting CSV packs locally.">
+        <label for="cfgSheetUrl">Google Sheet URL or ID</label>
         <input id="cfgSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
-      </label>
-      <label class="checkbox-row">
-        <input id="cfgBounceBan" type="checkbox" />
-        <span>Use BounceBan on catch-all emails</span>
-      </label>
+      </div>
+      <div class="field field-check" data-field-req="optional" data-field-help="Sends catch-all emails that Reoon cannot confirm to BounceBan for a second check (~$0.008/email). Off by default to keep costs low.">
+        <label class="checkbox-row" for="cfgBounceBan">
+          <input id="cfgBounceBan" type="checkbox" />
+          <span>Also check catch-all emails with BounceBan</span>
+        </label>
+      </div>
       <div class="dialog-foot">
         <button type="button" class="btn btn-quiet" data-close-dialog="editRulesDialog">Cancel</button>
         <button type="submit" class="btn btn-primary">Save settings</button>
@@ -827,68 +848,71 @@
         <form id="clientForm" class="client-form">
           <input type="hidden" id="clId" />
           <div class="form-grid-2">
-            <label class="field">
-              <span>Client name</span>
-              <input id="clName" type="text" required placeholder="e.g., Acme Retainer" />
-            </label>
-            <label class="field">
-              <span>Signal language</span>
+            <div class="field" data-field-req="required" data-field-help="Unique name for this client. Used to group batches and keep repeat-prevention memory separate from other clients. Required to save.">
+              <label for="clName">Client name</label>
+              <input id="clName" type="text" required data-error="err-clName" placeholder="e.g., Acme Retainer" />
+              <div id="err-clName" class="field-error">Client name is required.</div>
+            </div>
+            <div class="field" data-field-req="optional" data-field-help="Language used for AI summaries, homepage hooks, and buying signals for this client's new batches. Defaults to English (EN).">
+              <label for="clSignalLang">Signal language</label>
               <select id="clSignalLang">
                 <option value="en">English (EN)</option>
                 <option value="pt-br">Português (PT-BR)</option>
               </select>
-            </label>
+            </div>
           </div>
 
           <div class="form-grid-2">
-            <label class="field">
-              <span>Company repeat rule</span>
+            <div class="field" data-field-req="required" data-field-help="Controls whether previously delivered companies can appear in future batches for this client. Defaults to blocking delivered companies.">
+              <label for="clDedupMode">Company repeat rule</label>
               <select id="clDedupMode">
-                <option value="exclude_company">Block delivered companies (Recommended)</option>
-                <option value="cumulative_cap">Cumulative max per company across weeks</option>
+                <option value="exclude_company">Block delivered companies (default)</option>
+                <option value="cumulative_cap">Cumulative cap across weeks</option>
                 <option value="person_only">Block delivered people only</option>
               </select>
-            </label>
-            <label class="field">
-              <span>Company cooldown (days, 0 = forever)</span>
+            </div>
+            <div class="field" data-field-req="optional" data-field-help="Days to wait before a delivered company can be targeted again. Leave at 0 to block forever (or apply the cap permanently).">
+              <label for="clCooldown">Company cooldown (days)</label>
               <input id="clCooldown" type="number" min="0" max="3650" value="0" />
-            </label>
+            </div>
           </div>
 
-          <label class="field">
-            <span>Priority hiring / signal keywords (comma-separated)</span>
+          <div class="field" data-field-req="optional" data-field-help="Comma-separated role or department terms (e.g., Account Executive, RevOps) used to rank open jobs higher in Step 5. Leave blank to use role-based matching only.">
+            <label for="clSignalKeywords">Priority hiring / signal keywords</label>
             <input id="clSignalKeywords" type="text" placeholder="e.g., Account Executive, SDR, RevOps, Paid Media" />
-          </label>
+          </div>
 
-          <details class="inline-details" open>
-            <summary>Default batch settings for this client</summary>
+          <details class="inline-details" id="clDefaultsDetails">
+            <summary id="clDefaultsSummary"><span>Default batch settings for this client</span> <span class="summary-note" id="clDefaultsState">(optional)</span></summary>
             <div class="details-body">
-              <label class="field">
-                <span>Default ICP</span>
+              <div class="field" data-field-req="recommended" data-field-help="Target company profile pre-filled whenever you start a batch for this client. Leave blank to type it per batch.">
+                <label for="clIcp">Default ICP</label>
                 <textarea id="clIcp" rows="2" placeholder="B2B SaaS or agencies with 15–200 employees"></textarea>
-              </label>
+              </div>
               <div class="form-grid-2">
-                <label class="field">
-                  <span>Negative criteria</span>
+                <div class="field" data-field-req="optional" data-field-help="Comma-separated words or industries to auto-reject during AI qualification (e.g., bakery, nonprofit). Leave blank to rely on your ICP alone.">
+                  <label for="clNegIcp">Negative criteria</label>
                   <input id="clNegIcp" type="text" placeholder="bakery, school, nonprofit" />
-                </label>
-                <label class="field">
-                  <span>Default max per company</span>
+                </div>
+                <div class="field" data-field-req="optional" data-field-help="Default limit of contacts delivered from the same company per batch. Defaults to 2.">
+                  <label for="clMaxDomain">Default max per company</label>
                   <input id="clMaxDomain" type="number" min="1" max="20" value="2" />
+                </div>
+              </div>
+              <div class="field" data-field-req="optional" data-field-help="Comma-separated job titles prioritized when picking the best contacts at each company. Leave blank to keep Apollo's default ranking.">
+                <label for="clTitles">Default target titles</label>
+                <input id="clTitles" type="text" placeholder="Founder, CEO, VP of Sales" />
+              </div>
+              <div class="field" data-field-req="optional" data-field-help="Pre-fills the destination Google Sheet for this client's batches. Only needed if you export to Google Sheets (requires a service account in Settings).">
+                <label for="clSheetUrl">Default Google Sheet URL</label>
+                <input id="clSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
+              </div>
+              <div class="field field-check" data-field-req="optional" data-field-help="Pre-checks the BounceBan option for catch-all emails on new batches. Off by default to avoid extra verification costs.">
+                <label class="checkbox-row" for="clBounceBan">
+                  <input id="clBounceBan" type="checkbox" />
+                  <span>Enable BounceBan by default</span>
                 </label>
               </div>
-              <label class="field">
-                <span>Default target titles</span>
-                <input id="clTitles" type="text" placeholder="Founder, CEO, VP of Sales" />
-              </label>
-              <label class="field">
-                <span>Default Google Sheet URL</span>
-                <input id="clSheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
-              </label>
-              <label class="checkbox-row">
-                <input id="clBounceBan" type="checkbox" />
-                <span>Enable BounceBan by default</span>
-              </label>
             </div>
           </details>
 
@@ -905,10 +929,10 @@
           </div>
 
           <div class="suppression-box">
-            <label class="field">
-              <span>Import prior leads or domains (paste emails, domains, or CSV)</span>
+            <div class="field" data-field-req="optional" data-field-help="Paste emails, domains, or CSV lines delivered before using Datazo Ops so they are skipped in Step 1. Leave blank if starting fresh.">
+              <label for="clSuppressInput">Import prior leads or domains</label>
               <textarea id="clSuppressInput" class="mono-area" rows="3" placeholder="alice@already-sent.com&#10;previous-company.io"></textarea>
-            </label>
+            </div>
             <div class="btn-row">
               <button id="clImportSuppressBtn" type="button" class="btn btn-sm btn-secondary">Import suppressions</button>
               <label class="btn btn-sm btn-quiet file-btn">
@@ -954,14 +978,15 @@
       <div id="signalPickerMeta" class="picker-meta"></div>
       <div id="signalCandidatesList" class="signal-candidates-list"></div>
       <form id="signalCustomForm" class="client-form signal-custom-form">
-        <label class="field">
-          <span>Custom buying signal</span>
-          <textarea id="sigCustomText" rows="2" placeholder="Write a specific outreach hook"></textarea>
-        </label>
-        <label class="field">
-          <span>Evidence URL (optional)</span>
+        <div class="field" data-field-req="required" data-field-help="Short factual outreach hook saved for this lead and marked as a manual override so rebuilds won't overwrite it. Required to save a custom signal.">
+          <label for="sigCustomText">Custom buying signal</label>
+          <textarea id="sigCustomText" rows="2" required data-error="err-sigCustomText" placeholder="Write a specific outreach hook"></textarea>
+          <div id="err-sigCustomText" class="field-error">Custom buying signal is required.</div>
+        </div>
+        <div class="field" data-field-req="optional" data-field-help="Optional link proving the hook (job post, news article, or ad library link). Leave blank if no URL is needed.">
+          <label for="sigCustomUrl">Evidence URL</label>
           <input id="sigCustomUrl" type="url" placeholder="https://..." />
-        </label>
+        </div>
         <div class="dialog-foot">
           <button type="button" class="btn btn-quiet" data-close-dialog="signalPickerDialog">Cancel</button>
           <button type="submit" class="btn btn-primary">Save custom signal</button>
@@ -1009,6 +1034,7 @@
     </div>
   </dialog>
 
+  <div id="fieldErrorAnnouncer" class="visually-hidden" aria-live="polite"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

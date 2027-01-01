@@ -1,6 +1,6 @@
 # Spec 003 — Field Guidance, Required/Optional Indicators & Material Design 3 Contrast Overhaul
 
-**Status:** Proposed  
+**Status:** Implemented  
 **Branch:** `feat/003-field-guidance-ux-polish`  
 **Scope:** Frontend visual contrast system, forms, dialogs, tooltips, and layout polish (`ops/web/index.html`, `ops/web/styles.css`, `ops/web/app.js`). Pure vanilla CSS (no external UI framework or build step). Zero backend or API contract changes required.  
 **Design References:** Material Design 3 (tonal elevation & state layers), `frontend-design`, `impeccable` (Operate + Clarify + Bolder modes), and Modern Web Guidance (`tooltip`, `required-field-feedback`).
