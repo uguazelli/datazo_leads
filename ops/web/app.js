@@ -47,6 +47,27 @@ const SIGNAL_CAT_META = {
   'context': { label: 'Context', cls: '', icon: '' },
 };
 
+const TIP_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>';
+
+const REQ_LABELS = {
+  required: 'Required',
+  recommended: 'Recommended',
+  optional: 'Optional',
+};
+
+const COST_LABELS = {
+  free: 'Free',
+  freemium: 'Freemium',
+  paid: 'Paid',
+};
+
+function tipMarkup(tipId, label, helpText) {
+  return (
+    `<button type="button" class="tip-btn" data-tip-for="${esc(tipId)}" popovertarget="${esc(tipId)}" popovertargetaction="show" aria-label="About ${esc(label)}" aria-expanded="false">${TIP_ICON}</button>` +
+    `<div id="${esc(tipId)}" popover="hint" role="tooltip" class="tip-pop">${esc(helpText)}</div>`
+  );
+}
+
 const DEDUP_MODE_LABELS = {
   exclude_company: 'Block delivered companies',
   cumulative_cap: 'Cumulative cap across weeks',
@@ -135,6 +156,53 @@ async function api(url, opts = {}) {
 /* ---------------------------------------------------------------------------
  * Modern overlays: native <dialog> light-dismiss & [popover="hint"] positioning
  * --------------------------------------------------------------------------- */
+function hydrateFieldGuidance() {
+  document.querySelectorAll('.field[data-field-req], .field[data-field-help]').forEach((field) => {
+    if (field.dataset.hydrated === '1') return;
+    const req = field.dataset.fieldReq || '';
+    const help = field.dataset.fieldHelp || '';
+
+    let head = field.querySelector(':scope > .field-head');
+    if (!head) {
+      head = document.createElement('div');
+      head.className = 'field-head';
+      const label = field.querySelector(':scope > label');
+      if (label) {
+        head.appendChild(label);
+      }
+      field.insertBefore(head, field.firstChild);
+    }
+
+    const label = head.querySelector('label');
+    if (label && !label.classList.contains('checkbox-row')) {
+      label.classList.add('field-label');
+    }
+
+    const controlId = label?.htmlFor || label?.querySelector('input, select, textarea')?.id || '';
+    const labelText = (label?.textContent || '').replace(/\s+/g, ' ').trim();
+    const tipId = controlId ? `tip-${controlId}` : `tip-field-${Math.random().toString(36).slice(2, 8)}`;
+
+    const meta = document.createElement('span');
+    meta.className = 'field-meta';
+    const badgeHtml = req && REQ_LABELS[req] ? `<span class="req-badge req-${esc(req)}">${esc(REQ_LABELS[req])}</span>` : '';
+    const tipHtml = help ? tipMarkup(tipId, labelText || 'this field', help) : '';
+    meta.innerHTML = badgeHtml + tipHtml;
+
+    const actionBtn = head.querySelector('.link-btn');
+    if (actionBtn) {
+      const rightGroup = document.createElement('span');
+      rightGroup.className = 'field-head-right';
+      rightGroup.appendChild(actionBtn);
+      rightGroup.appendChild(meta);
+      head.appendChild(rightGroup);
+    } else {
+      head.appendChild(meta);
+    }
+
+    field.dataset.hydrated = '1';
+  });
+}
+
 function setupModernOverlays() {
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     const outside = (e, dialog) => {
@@ -182,14 +250,69 @@ function setupModernOverlays() {
     tip.style.left = `${Math.round(left)}px`;
   };
 
+  const closeTimers = new WeakMap();
+  const pinnedTips = new WeakSet();
+  const hoveredElements = new WeakSet();
+
+  const findTrigger = (tip) => document.querySelector(`[data-tip-for="${CSS.escape(tip.id)}"]`);
+  const findTip = (btn) => document.getElementById(btn.dataset.tipFor || '');
+
+  const cancelClose = (tip) => {
+    const t = closeTimers.get(tip);
+    if (t) {
+      clearTimeout(t);
+      closeTimers.delete(tip);
+    }
+  };
+
+  const showTip = (btn, tip) => {
+    cancelClose(tip);
+    if (typeof tip.showPopover === 'function' && !tip.matches(':popover-open')) {
+      try {
+        tip.showPopover();
+      } catch (_) {}
+    }
+    positionTip(btn, tip);
+  };
+
+  const hideTip = (tip) => {
+    cancelClose(tip);
+    if (typeof tip.hidePopover === 'function' && tip.matches(':popover-open')) {
+      try {
+        tip.hidePopover();
+      } catch (_) {}
+    }
+  };
+
+  const scheduleClose = (tip) => {
+    cancelClose(tip);
+    const btn = findTrigger(tip);
+    if (pinnedTips.has(tip) || (btn && document.activeElement === btn)) return;
+    const t = setTimeout(() => {
+      closeTimers.delete(tip);
+      const currentBtn = findTrigger(tip);
+      if (pinnedTips.has(tip) || (currentBtn && document.activeElement === currentBtn)) return;
+      if (hoveredElements.has(tip) || (currentBtn && hoveredElements.has(currentBtn))) return;
+      hideTip(tip);
+    }, 120);
+    closeTimers.set(tip, t);
+  };
+
   document.addEventListener(
     'toggle',
     (e) => {
       const tip = e.target;
       if (!(tip instanceof HTMLElement) || !tip.classList.contains('tip-pop')) return;
+      const trigger = findTrigger(tip);
       if (e.newState === 'open') {
-        const trigger = document.querySelector(`[data-tip-for="${CSS.escape(tip.id)}"]`);
-        if (trigger) positionTip(trigger, tip);
+        if (trigger) {
+          trigger.setAttribute('aria-expanded', 'true');
+          positionTip(trigger, tip);
+        }
+      } else {
+        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        pinnedTips.delete(tip);
+        cancelClose(tip);
       }
     },
     true
@@ -198,14 +321,18 @@ function setupModernOverlays() {
   document.addEventListener(
     'pointerenter',
     (e) => {
-      const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
-      if (!btn) return;
-      const tip = document.getElementById(btn.dataset.tipFor || '');
-      if (tip && typeof tip.showPopover === 'function' && !tip.matches(':popover-open')) {
-        try {
-          tip.showPopover();
-          positionTip(btn, tip);
-        } catch (_) {}
+      if (!(e.target instanceof Element)) return;
+      const btn = e.target.closest('.tip-btn');
+      if (btn) {
+        hoveredElements.add(btn);
+        const tip = findTip(btn);
+        if (tip) showTip(btn, tip);
+        return;
+      }
+      const tip = e.target.closest('.tip-pop');
+      if (tip) {
+        hoveredElements.add(tip);
+        cancelClose(tip);
       }
     },
     true
@@ -214,13 +341,197 @@ function setupModernOverlays() {
   document.addEventListener(
     'pointerleave',
     (e) => {
+      if (!(e.target instanceof Element)) return;
+      const btn = e.target.closest('.tip-btn');
+      if (btn) {
+        hoveredElements.delete(btn);
+        const tip = findTip(btn);
+        if (tip) scheduleClose(tip);
+        return;
+      }
+      const tip = e.target.closest('.tip-pop');
+      if (tip) {
+        hoveredElements.delete(tip);
+        scheduleClose(tip);
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'click',
+    (e) => {
       const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
       if (!btn) return;
-      const tip = document.getElementById(btn.dataset.tipFor || '');
-      if (tip && typeof tip.hidePopover === 'function' && tip.matches(':popover-open')) {
-        try {
-          tip.hidePopover();
-        } catch (_) {}
+      const tip = findTip(btn);
+      if (!tip) return;
+      pinnedTips.add(tip);
+      showTip(btn, tip);
+    },
+    true
+  );
+
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
+      if (!btn) return;
+      const tip = findTip(btn);
+      if (!tip) return;
+      pinnedTips.add(tip);
+      showTip(btn, tip);
+    },
+    true
+  );
+
+  document.addEventListener(
+    'focusout',
+    (e) => {
+      const btn = e.target instanceof Element ? e.target.closest('.tip-btn') : null;
+      if (!btn) return;
+      const tip = findTip(btn);
+      if (!tip) return;
+      pinnedTips.delete(tip);
+      if (hoveredElements.has(btn) || hoveredElements.has(tip)) return;
+      hideTip(tip);
+    },
+    true
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * Required-field feedback (WCAG + :user-invalid ARIA bridge)
+ * --------------------------------------------------------------------------- */
+const supportsUserInvalid = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('selector(:user-invalid)');
+const dirtyFields = new WeakSet();
+let announceTimer = null;
+
+function isControlEl(el) {
+  return el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement;
+}
+
+function syncFieldAria(el) {
+  if (!isControlEl(el) || !el.dataset.error) return;
+  const errId = el.dataset.error;
+  const invalid = supportsUserInvalid
+    ? el.matches(':user-invalid') || el.classList.contains('user-invalid-fallback')
+    : el.classList.contains('user-invalid-fallback');
+  el.setAttribute('aria-invalid', invalid ? 'true' : 'false');
+
+  const ids = new Set((el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+  if (invalid) {
+    ids.add(errId);
+  } else {
+    ids.delete(errId);
+  }
+  if (ids.size > 0) {
+    el.setAttribute('aria-describedby', [...ids].join(' '));
+  } else {
+    el.removeAttribute('aria-describedby');
+  }
+}
+
+function markFieldInvalid(el) {
+  if (!isControlEl(el)) return;
+  el.classList.add('user-invalid-fallback');
+  syncFieldAria(el);
+  announceFieldError(el);
+}
+
+function clearFieldValidation(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-error]').forEach((el) => {
+    el.classList.remove('user-invalid-fallback');
+    dirtyFields.delete(el);
+    syncFieldAria(el);
+  });
+}
+
+function announceFieldError(el) {
+  const announcer = $('fieldErrorAnnouncer');
+  const errEl = el.dataset.error ? $(el.dataset.error) : null;
+  if (!announcer || !errEl) return;
+  const msg = errEl.textContent.trim();
+  if (!msg) return;
+  if (announceTimer) clearTimeout(announceTimer);
+  announcer.textContent = '';
+  announceTimer = setTimeout(() => {
+    announcer.textContent = msg;
+  }, 500);
+}
+
+function setupFieldValidation() {
+  document.querySelectorAll('[data-error]').forEach((el) => {
+    if (isControlEl(el)) el.setAttribute('aria-invalid', 'false');
+  });
+
+  document.addEventListener(
+    'input',
+    (e) => {
+      const el = e.target;
+      if (!isControlEl(el) || !el.dataset.error) return;
+      dirtyFields.add(el);
+      if (el.validity.valid) el.classList.remove('user-invalid-fallback');
+      syncFieldAria(el);
+    },
+    true
+  );
+
+  document.addEventListener(
+    'change',
+    (e) => {
+      const el = e.target;
+      if (!isControlEl(el) || !el.dataset.error) return;
+      dirtyFields.add(el);
+      if (el.validity.valid) el.classList.remove('user-invalid-fallback');
+      syncFieldAria(el);
+    },
+    true
+  );
+
+  document.addEventListener(
+    'blur',
+    (e) => {
+      const el = e.target;
+      if (!isControlEl(el) || !el.dataset.error) return;
+      if (!supportsUserInvalid && dirtyFields.has(el) && !el.validity.valid) {
+        el.classList.add('user-invalid-fallback');
+      }
+      syncFieldAria(el);
+      if (el.getAttribute('aria-invalid') === 'true') {
+        announceFieldError(el);
+      }
+    },
+    true
+  );
+
+  let focusingInvalid = false;
+  document.addEventListener(
+    'invalid',
+    (e) => {
+      const el = e.target;
+      if (!isControlEl(el)) return;
+      if (el.dataset.error) {
+        el.classList.add('user-invalid-fallback');
+        syncFieldAria(el);
+      }
+      if (!focusingInvalid) {
+        focusingInvalid = true;
+        queueMicrotask(() => {
+          el.focus();
+          focusingInvalid = false;
+        });
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    'reset',
+    (e) => {
+      const form = e.target;
+      if (form instanceof HTMLFormElement) {
+        queueMicrotask(() => clearFieldValidation(form));
       }
     },
     true
@@ -291,12 +602,29 @@ function renderSettingsDialog() {
   if (!state.health) return;
   const i = state.health.integrations;
   const items = [
-    { name: `Database (${i.database?.engine || 'postgresql'})`, ok: Boolean(i.database?.configured), hint: 'DATABASE_URL' },
-    { name: 'Basic Auth (VPS protection)', ok: Boolean(i.basic_auth?.enabled), hint: i.basic_auth?.enabled ? 'Enabled via BASIC_AUTH_USER' : 'Optional: set BASIC_AUTH_USER/PASSWORD' },
+    {
+      name: `Database (${i.database?.engine || 'postgresql'})`,
+      ok: Boolean(i.database?.configured),
+      hint: 'DATABASE_URL',
+      req: 'required',
+      cost: 'free',
+      help: 'Stores clients, batches, leads, delivery memory, and shared 30-day/7-day caches. Required for the app to run.',
+    },
+    {
+      name: 'Basic Auth (VPS protection)',
+      ok: Boolean(i.basic_auth?.enabled),
+      hint: i.basic_auth?.enabled ? 'Enabled via BASIC_AUTH_USER' : 'Optional: set BASIC_AUTH_USER/PASSWORD',
+      req: 'recommended',
+      cost: 'free',
+      help: 'Password-protects the web UI and API when hosted online. Health checks remain public. Set BASIC_AUTH_USER and BASIC_AUTH_PASSWORD in .env.',
+    },
     {
       name: `OpenRouter (${i.openrouter.model}${i.openrouter.disable_reasoning ? ', fast mode' : ''})`,
       ok: i.openrouter.configured,
       hint: 'OPENROUTER_API_KEY',
+      req: 'required',
+      cost: 'paid',
+      help: 'Needed in Live mode for Step 3 ICP qualification and homepage hooks (~$0.0004/company with DeepSeek Flash fast mode). Test mode simulates it for free.',
     },
     {
       name: `Firecrawl (${i.firecrawl?.self_hosted ? 'self-hosted' : 'Cloud'}, ${i.firecrawl?.mode || 'fallback'})`,
@@ -304,23 +632,64 @@ function renderSettingsDialog() {
       hint: i.firecrawl?.self_hosted
         ? i.firecrawl.base_url
         : 'Optional fail-only fallback: FIRECRAWL_API_KEY',
+      req: 'optional',
+      cost: 'freemium',
+      help: 'Only runs when free website checks hit Cloudflare/WAF blocks or empty JS-only pages (~1,000 free credits/mo on Cloud, or self-host). Without it, Step 2 uses free HTTP only.',
     },
-    { name: `Reoon Email Verifier (${i.reoon.mode})`, ok: i.reoon.configured, hint: 'REOON_API_KEY' },
-    { name: 'BounceBan (optional catch-all check)', ok: i.bounceban.configured, hint: 'BOUNCEBAN_API_KEY' },
-    { name: 'SearchApi (optional Google Ads Transparency)', ok: Boolean(i.searchapi?.configured), hint: 'SEARCHAPI_API_KEY' },
-    { name: 'Meta Ad Library (optional active FB/IG ads)', ok: Boolean(i.meta_ad_library?.configured), hint: 'META_AD_LIBRARY_TOKEN' },
     {
-      name: 'Google Sheets (optional)',
+      name: `Reoon Email Verifier (${i.reoon.mode})`,
+      ok: i.reoon.configured,
+      hint: 'REOON_API_KEY',
+      req: 'required',
+      cost: 'paid',
+      help: 'Primary bulk email verifier used in Step 4 Live mode (~$0.001/email). Test mode simulates it for free.',
+    },
+    {
+      name: 'BounceBan (catch-all check)',
+      ok: i.bounceban.configured,
+      hint: 'BOUNCEBAN_API_KEY',
+      req: 'optional',
+      cost: 'paid',
+      help: 'Second-pass check only for catch-all addresses Reoon cannot confirm (~$0.008/email). Leave blank to skip catch-alls and save money.',
+    },
+    {
+      name: 'SearchApi (Google Ads Transparency)',
+      ok: Boolean(i.searchapi?.configured),
+      hint: 'SEARCHAPI_API_KEY',
+      req: 'optional',
+      cost: 'paid',
+      help: 'Looks up exact active Google Ads counts and links in Step 5. Paid monthly subscription (from $40/mo after 100 free trial calls). Without it, free ad-pixel detection still runs.',
+    },
+    {
+      name: 'Meta Ad Library (FB/IG ads)',
+      ok: Boolean(i.meta_ad_library?.configured),
+      hint: 'META_AD_LIBRARY_TOKEN',
+      req: 'optional',
+      cost: 'free',
+      help: 'Free Meta Graph token, but Meta\'s API only returns commercial ads delivered in the EU/UK (not US/BR-only commercial ads). Leave blank unless you target EU/UK advertisers.',
+    },
+    {
+      name: 'Google Sheets export',
       ok: i.google_sheets.configured,
       hint: i.google_sheets.client_email || i.google_sheets.service_account_file,
+      req: 'optional',
+      cost: 'free',
+      help: 'Lets Step 5 and Step 6 push tabs directly to Google Sheets via a Service Account JSON file. Local 3-file CSV export works with zero setup.',
     },
   ];
   $('integrationsList').innerHTML = items
     .map(
-      (it) => `
+      (it, idx) => `
       <div class="integ-row">
-        <div>
-          <strong>${esc(it.name)}</strong>
+        <div class="integ-main">
+          <div class="integ-title-row">
+            <strong>${esc(it.name)}</strong>
+            <span class="integ-badges">
+              <span class="req-badge req-${esc(it.req)}">${esc(REQ_LABELS[it.req])}</span>
+              <span class="cost-badge cost-${esc(it.cost)}">${esc(COST_LABELS[it.cost])}</span>
+              ${tipMarkup(`tip-integ-${idx}`, it.name, it.help)}
+            </span>
+          </div>
           <div class="cell-sub mono">${esc(it.hint)}</div>
         </div>
         <span class="tag ${it.ok ? 'tag-green' : 'tag-amber'}">${it.ok ? 'Ready' : 'Not set'}</span>
@@ -413,6 +782,20 @@ function renderClientsList() {
   });
 }
 
+function updateClientDefaultsSummary() {
+  const el = $('clDefaultsState');
+  if (!el) return;
+  const hasDefaults =
+    Boolean($('clIcp')?.value.trim()) ||
+    Boolean($('clNegIcp')?.value.trim()) ||
+    Boolean($('clTitles')?.value.trim()) ||
+    Boolean($('clSheetUrl')?.value.trim()) ||
+    String($('clMaxDomain')?.value || '2') !== '2' ||
+    Boolean($('clBounceBan')?.checked);
+  el.textContent = hasDefaults ? '(configured)' : '(optional)';
+  el.classList.toggle('is-configured', hasDefaults);
+}
+
 function resetClientForm() {
   state.editingClientId = null;
   $('clId').value = '';
@@ -429,6 +812,9 @@ function resetClientForm() {
   $('clBounceBan').checked = false;
   $('deleteClientBtn').hidden = true;
   $('clientMemorySection').hidden = true;
+  updateClientDefaultsSummary();
+  if ($('clDefaultsDetails')) $('clDefaultsDetails').open = false;
+  clearFieldValidation($('clientForm'));
   renderClientsList();
 }
 
@@ -451,6 +837,9 @@ async function selectClientForEdit(clientId) {
   $('deleteClientBtn').hidden = false;
   $('clientMemorySection').hidden = false;
   $('clMemCounts').textContent = `${c.delivered_people_count} people · ${c.delivered_companies_count} companies · ${c.batches_count} batches`;
+  updateClientDefaultsSummary();
+  if ($('clDefaultsDetails')) $('clDefaultsDetails').open = false;
+  clearFieldValidation($('clientForm'));
   renderClientsList();
   await loadClientHistory(c.id);
 }
@@ -669,6 +1058,34 @@ function renderStats(stats) {
   // Step 5
   $('statDelivered').textContent = stats.delivered;
   $('statReserve').textContent = stats.reserve;
+  const hasDelivered = stats.delivered > 0;
+  const runAllocBtn = $('runAllocateBtn');
+  if (runAllocBtn) {
+    runAllocBtn.classList.toggle('btn-primary', !hasDelivered);
+    runAllocBtn.classList.toggle('btn-secondary', hasDelivered);
+    runAllocBtn.textContent = hasDelivered ? 'Rebuild final list' : 'Build final list';
+  }
+  const savePackBtn = $('savePackBtn');
+  if (savePackBtn) {
+    savePackBtn.classList.toggle('btn-primary', hasDelivered);
+    savePackBtn.classList.toggle('btn-secondary', !hasDelivered);
+    savePackBtn.disabled = !hasDelivered;
+  }
+  if ($('copyQaTextBtn')) $('copyQaTextBtn').disabled = !hasDelivered;
+  ['dlDeliveredBtn', 'dlQaBtn', 'dlRejectedBtn', 'dlReserveBtn'].forEach((id) => {
+    const link = $(id);
+    if (!link) return;
+    if (hasDelivered) {
+      link.removeAttribute('aria-disabled');
+      link.removeAttribute('tabindex');
+      link.classList.remove('is-disabled');
+    } else {
+      link.setAttribute('aria-disabled', 'true');
+      link.setAttribute('tabindex', '-1');
+      link.classList.add('is-disabled');
+    }
+  });
+  if ($('exportLockedNote')) $('exportLockedNote').hidden = hasDelivered;
 }
 
 function renderWorkspace() {
@@ -1145,6 +1562,7 @@ function openSignalPicker(leadId) {
     });
   }
 
+  clearFieldValidation($('signalPickerDialog'));
   $('signalPickerDialog').showModal();
 }
 
@@ -1219,11 +1637,22 @@ async function uploadCsvFile(file) {
  * Boot & Event Wiring
  * --------------------------------------------------------------------------- */
 document.addEventListener('DOMContentLoaded', async () => {
+  hydrateFieldGuidance();
   setupModernOverlays();
+  setupFieldValidation();
+
+  const clDefaults = $('clDefaultsDetails');
+  if (clDefaults) {
+    clDefaults.addEventListener('input', updateClientDefaultsSummary);
+    clDefaults.addEventListener('change', updateClientDefaultsSummary);
+  }
 
   const openDialog = (id) => {
     const dlg = $(id);
-    if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+    if (dlg && typeof dlg.showModal === 'function') {
+      clearFieldValidation(dlg);
+      dlg.showModal();
+    }
   };
 
   $('newBatchBtn').addEventListener('click', async () => {
@@ -1779,6 +2208,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const file = ev.target.files?.[0];
     if (!file) return;
     $('bounceInput').value = await file.text();
+    $('bounceInput').classList.remove('user-invalid-fallback');
+    syncFieldAria($('bounceInput'));
     ev.target.value = '';
   });
 
@@ -1786,6 +2217,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!state.activeBatch) return;
     const raw = $('bounceInput').value.trim();
     if (!raw) {
+      markFieldInvalid($('bounceInput'));
+      $('bounceInput').focus();
       toast('Paste at least one bounced email address', true);
       return;
     }
@@ -1802,7 +2235,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   $('commitReplaceBtn').addEventListener('click', async () => {
-    if (!state.activeBatch || !state.replacePreviewText) return;
+    if (!state.activeBatch) return;
+    if (!state.replacePreviewText) {
+      markFieldInvalid($('bounceInput'));
+      $('bounceInput').focus();
+      toast('Paste at least one bounced email address', true);
+      return;
+    }
     try {
       const res = await api(`/api/batches/${state.activeBatch.id}/replace/commit`, {
         method: 'POST',
