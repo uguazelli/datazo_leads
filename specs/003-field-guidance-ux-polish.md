@@ -1,21 +1,22 @@
-# Spec 003 — Field Guidance, Required/Optional Indicators & UI/UX Polish
+# Spec 003 — Field Guidance, Required/Optional Indicators & Material Design 3 Contrast Overhaul
 
 **Status:** Proposed  
 **Branch:** `feat/003-field-guidance-ux-polish`  
-**Scope:** Frontend forms, dialogs, tooltips, and layout polish (`ops/web/index.html`, `ops/web/styles.css`, `ops/web/app.js`). Zero backend or API contract changes required.  
-**Design References:** `frontend-design`, `impeccable` (Operate + Clarify modes), and Modern Web Guidance (`tooltip`, `required-field-feedback`).
+**Scope:** Frontend visual contrast system, forms, dialogs, tooltips, and layout polish (`ops/web/index.html`, `ops/web/styles.css`, `ops/web/app.js`). Pure vanilla CSS (no external UI framework or build step). Zero backend or API contract changes required.  
+**Design References:** Material Design 3 (tonal elevation & state layers), `frontend-design`, `impeccable` (Operate + Clarify + Bolder modes), and Modern Web Guidance (`tooltip`, `required-field-feedback`).
 
 ---
 
 ## 1. Problems Observed (Screenshots & Code Audit)
 
-1. **No field-level necessity indicators or explanations:** Across `Clients & retainer memory`, `New batch`, `Batch settings`, `Signal editor`, and Steps 3–6, operators cannot tell at a glance which fields are required, recommended, or optional, or what happens if a field is left blank.
-2. **Unclear `Settings & APIs` integrations:** Optional third-party integrations (`SearchApi`, `Meta Ad Library`, `BounceBan`, `Firecrawl`, `Google Sheets`) only display `Not set` without saying whether they are required, optional, free, or paid, or what free fallback already runs without them.
-3. **Clipped `Save client` button in `Clients & retainer memory`:** The modal scrolls the entire two-column body while `"Default batch settings for this client"` starts expanded (`open`), pushing the primary `Save client` action off the bottom edge of the viewport.
-4. **Truncated `<select>` option text (`Company repeat rule`):** `"Block delivered companies (Recommen..."` collides with the native dropdown arrow inside `.form-grid-2`.
-5. **Truncated Step 5 rail tab (`Signals & e...`):** `"Signals & export"` paired with the `"Free"` badge overflows the 6-column journey rail at standard desktop widths, while the other 5 steps use crisp single words.
-6. **Competing primary CTAs & loud empty export bar on Step 5:** When `0 ready to deliver`, both `Build final list` and `Save 3-file pack` render as `.btn-primary` simultaneously, and all export links look active even though there are 0 leads to export.
-7. **Accessibility & WCAG 1.4.13 gaps in current `.tip-btn` and forms:**
+1. **Flat, low-contrast visual hierarchy ("all mixed like one thing"):** `--canvas` (`#F5F7FA`), `--surface` (`#FFFFFF`), and `--surface-muted` (`#F8FAFC`) sit within 2–3% luminance of each other with faint `9%` opacity hairlines and near-invisible shadows. The sidebar, step rail, active panel, nested `<details>` blocks, and form inputs blend into one pale sheet. `Plus Jakarta Sans` is also only loaded up to weight `600`, leaving headings, KPIs, and field labels (`12px` muted grey) visually timid.
+2. **No field-level necessity indicators or explanations:** Across `Clients & retainer memory`, `New batch`, `Batch settings`, `Signal editor`, and Steps 3–6, operators cannot tell at a glance which fields are required, recommended, or optional, or what happens if a field is left blank.
+3. **Unclear `Settings & APIs` integrations:** Optional third-party integrations (`SearchApi`, `Meta Ad Library`, `BounceBan`, `Firecrawl`, `Google Sheets`) only display `Not set` without saying whether they are required, optional, free, or paid, or what free fallback already runs without them.
+4. **Clipped `Save client` button in `Clients & retainer memory`:** The modal scrolls the entire two-column body while `"Default batch settings for this client"` starts expanded (`open`), pushing the primary `Save client` action off the bottom edge of the viewport.
+5. **Truncated `<select>` option text (`Company repeat rule`):** `"Block delivered companies (Recommen..."` collides with the native dropdown arrow inside `.form-grid-2`.
+6. **Truncated Step 5 rail tab (`Signals & e...`):** `"Signals & export"` paired with the `"Free"` badge overflows the 6-column journey rail at standard desktop widths, while the other 5 steps use crisp single words.
+7. **Competing primary CTAs & loud empty export bar on Step 5:** When `0 ready to deliver`, both `Build final list` and `Save 3-file pack` render as `.btn-primary` simultaneously, and all export links look active even though there are 0 leads to export.
+8. **Accessibility & WCAG 1.4.13 gaps in current `.tip-btn` and forms:**
    - Moving the pointer off `.tip-btn` hides `.tip-pop` immediately, failing WCAG 1.4.13 (Hoverable — pointer cannot move onto the tooltip text).
    - `popovertargetaction="toggle"` closes a tooltip if a user hovers first and then clicks.
    - Missing `role="tooltip"` on `.tip-pop` and live `aria-expanded` synchronization on toggletip triggers.
@@ -23,19 +24,81 @@
 
 ---
 
-## 2. Design Principles & Visual System (Operate Mode)
+## 2. Visual System — Material Design 3–Inspired Contrast & Tonal Elevation
 
-Preserve Datazo Ops' existing calm architectural palette and typography (`#F4F6F8` canvas, `#FFFFFF` flat hairline-bordered panels, `#142033` ink, `#1D4ED8` primary accent, `Plus Jakarta Sans` for UI copy, `JetBrains Mono` strictly for emails, domains, counts, and JSON). Keep sentence case everywhere — no all-caps eyebrows, no middle-dot meta strings, no trailing arrows on buttons.
+Replace the flat pale palette with a crisp, **high-contrast, 5-layer Material Design 3 (M3)–inspired surface hierarchy** using pure vanilla CSS custom properties in `ops/web/styles.css`. Keep `Plus Jakarta Sans` (adding bold weight `700`) for UI prose and `JetBrains Mono` strictly for emails, domains, counts, and JSON. Keep sentence case everywhere — no all-caps eyebrows, no middle-dot meta strings, no trailing arrows on buttons.
 
-### Consistent 3-Tier Necessity Vocabulary (Never Color-Only)
+### 2.1 Five Distinct Surface & Contrast Layers
 
-| Tier | Label | CSS Class | Visual Treatment | Behavior |
+| Layer | Role | Tokens / Values | Visual Effect |
+| :--- | :--- | :--- | :--- |
+| **1. Dark Navigation Rail** | Global sidebar (batches, client filter, mode toggle, settings) | Background `#0F172A`, card/hover `#1E293B`, divider `#334155`, primary ink `#F8FAFC`, secondary ink `#94A3B8` | Unmistakably anchors the left rail and separates navigation from the working canvas. |
+| **2. Tinted M3 Canvas** | Main workspace background (`--canvas`) | `#E8EDF5` (cool slate tint, replacing near-white `#F5F7FA`) | Gives elevated white cards strong figure-ground lift immediately. |
+| **3. Elevated Primary Cards** | Active step panel, journey rail, dialogs (`--surface`) | `#FFFFFF`, `1px solid #CBD5E1` (`--outline-variant`), M3 shadows (`--elev-1`, `--elev-2`, `--elev-3`) | Every primary workspace region reads as a crisp, separate card with real depth. |
+| **4. Recessed Tonal Containers** | Nested `<details>`, `.stat-strip` tiles, `.option-card`, journey cost strip, table `<thead>`, Clients modal left list (`--surface-container`) | `#F1F5F9` with `1px solid #CBD5E1` border | Clearly separates sub-sections from their parent white card without stacking extra shadows. |
+| **5. M3 Outlined Inputs** | `input`, `select`, `textarea` | Resting: `#F8FAFC` fill + `1.5px solid #94A3B8` (`--outline`). Focus: `#FFFFFF` fill + `2px solid #1D4ED8` + `0 0 0 3px rgba(29, 78, 216, 0.16)` ring | Form fields are immediately recognizable and never blend into white surfaces. |
+
+### 2.2 Elevation & Outline Tokens (`:root`)
+
+```css
+:root {
+  --canvas: #E8EDF5;
+  --surface: #FFFFFF;
+  --surface-container: #F1F5F9;
+  --surface-container-high: #E2E8F0;
+  --surface-hover: #E2E8F0;
+
+  --outline-variant: #CBD5E1;
+  --outline: #94A3B8;
+
+  /* Dark navigation rail */
+  --rail-bg: #0F172A;
+  --rail-surface: #1E293B;
+  --rail-line: #334155;
+  --rail-ink: #F8FAFC;
+  --rail-ink-muted: #94A3B8;
+
+  /* High-contrast text roles */
+  --ink: #0F172A;
+  --ink-secondary: #1E293B;
+  --ink-muted: #475569;
+
+  /* M3 Elevation */
+  --elev-1: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --elev-2: 0 6px 16px -4px rgba(15, 23, 42, 0.10), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
+  --elev-3: 0 24px 48px -12px rgba(15, 23, 42, 0.28), 0 4px 12px -2px rgba(15, 23, 42, 0.12);
+  --elev-btn: 0 2px 6px rgba(29, 78, 216, 0.28);
+}
+```
+
+### 2.3 Bold Typography & Contrast
+
+- Load `Plus Jakarta Sans` weights **`400;500;600;700`** in `ops/web/index.html` (adding weight `700`).
+- Use bold `#0F172A` (`700`) for `h1` (`24px`), `h2` (`18px`), and KPI stat numbers (`22px–28px`, tabular numerals).
+- Upgrade `.field-label` from timid `12px` muted grey to **`13px`, weight `600`, `#1E293B`**.
+
+### 2.4 M3 Button, Journey Rail & Dialog Hierarchy
+
+- **Buttons:**
+  - `.btn-primary` (Filled): solid `#1D4ED8`, `#FFFFFF` `600` text, `--elev-btn` shadow, hover lift, tactile press (`transform: scale(0.985)`).
+  - `.btn-secondary` (Filled Tonal): `#DBEAFE` (or `#E2E8F0` neutral tonal) fill with `#1E3A8A` (or `#0F172A`) `600` text — clearly distinct from both primary and outlined buttons.
+  - `.btn-quiet` (Outlined): `#FFFFFF` fill, `1.5px solid #CBD5E1` border, `#1E293B` text.
+- **Journey Rail:**
+  - Active step: `#DBEAFE` tonal fill, `2px solid #1D4ED8` border, solid `#1D4ED8` step circle, `700` weight `#0F172A` step title, `--elev-1` lift.
+  - Completed step: solid `#15803D` check circle with crisp `#DCFCE7` wash and `#86EFAC` border.
+- **Dialogs (`<dialog>`):**
+  - `#F8FAFC` tinted `.dialog-head` and sticky `.dialog-foot` / `.client-form-actions` separated by crisp `1px solid #CBD5E1` dividers.
+  - `--elev-3` shadow over a stronger backdrop scrim (`rgba(15, 23, 42, 0.52)`).
+
+### 2.5 Consistent 3-Tier Necessity Vocabulary (Never Color-Only)
+
+| Tier | Label | CSS Class | High-Contrast Visual Treatment | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **Required** | `Required` | `.req-badge.req-required` | Subtle rose/red text on soft wash (hairline border) | Pairs with native `required` attribute; invalid state shows ONLY after user interaction (`:user-invalid`), never on initial load. |
-| **Recommended** | `Recommended` | `.req-badge.req-recommended` | Subtle accent blue text on `--accent-soft` wash | Does not block submit, but clearly signals fields that strongly improve results (e.g., `Client`, `Target ICP`). |
-| **Optional** | `Optional` | `.req-badge.req-optional` | Quiet muted text (`--ink-muted`), no heavy box | Tells operators immediately which fields can be safely left blank or at their defaults. |
+| **Required** | `Required` | `.req-badge.req-required` | `#B91C1C` text on `#FEE2E2` fill, `1px solid #FCA5A5` border | Pairs with native `required` attribute; invalid state shows ONLY after user interaction (`:user-invalid`), never on initial load. |
+| **Recommended** | `Recommended` | `.req-badge.req-recommended` | `#1D4ED8` text on `#DBEAFE` fill, `1px solid #93C5FD` border | Does not block submit, but clearly signals fields that strongly improve results (e.g., `Client`, `Target ICP`). |
+| **Optional** | `Optional` | `.req-badge.req-optional` | `#475569` text on `#F1F5F9` fill, `1px solid #CBD5E1` border | Tells operators immediately which fields can be safely left blank or at their defaults. |
 
-### One Primary Action Per State
+### 2.6 One Primary Action Per State
 
 Never show two `.btn-primary` buttons competing inside the same step panel. When a step's prerequisite isn't met yet (e.g., Step 5 with `0 ready to deliver`), keep the build button primary and mute/disable downstream export actions.
 
@@ -230,6 +293,7 @@ Each integration row shows a **Necessity badge**, a **Cost badge** (`Free`, `Fre
 ## 6. File-by-File Implementation Guide
 
 ### `ops/web/index.html`
+- Add font weight `700` to the `Plus Jakarta Sans` Google Fonts `<link>` (`wght@400;500;600;700`).
 - Convert `<label class="field">` containers to `<div class="field" data-field-req="..." data-field-help="...">` with explicit `<label for="...">` pointing to each input/select/textarea.
 - Add `.field-error` `<div id="err-...">` directly under each required input (`#clName`, `#nbName`, `#nbTarget`, `#nbMaxDomain`, `#cfgName`, `#cfgTarget`, `#cfgMaxDomain`, `#bounceInput`, `#sigCustomText`) and link via `data-error="err-..."`.
 - Shorten `#clDedupMode` option labels and remove `open` from the default-settings `<details>` inside `#clientsDialog`.
@@ -237,11 +301,16 @@ Each integration row shows a **Necessity badge**, a **Cost badge** (`Free`, `Fre
 - Keep all existing element IDs, `name` attributes, and backend form contracts unchanged.
 
 ### `ops/web/styles.css`
-- Add `.field-head`, `.field-label`, `.field-meta`, `.req-badge`, `.req-required`, `.req-recommended`, `.req-optional`.
+- Update `:root` tokens to the 5-layer Material Design 3–inspired system (`--canvas: #E8EDF5`, `--surface: #FFFFFF`, `--surface-container: #F1F5F9`, `--outline-variant: #CBD5E1`, `--outline: #94A3B8`, dark rail tokens `--rail-bg: #0F172A` / `--rail-surface: #1E293B`, and `--elev-1/2/3/btn` shadows).
+- Restyle `.sidebar` as the high-contrast dark navigation rail (`#0F172A` background, `#1E293B` cards/active items, `#F8FAFC`/`#94A3B8` text).
+- Upgrade primary cards (`.journey-card`, `.panel-surface`) with `--elev-1`/`--elev-2` elevation and `#CBD5E1` borders; set recessed sub-containers (`.stat-strip`, nested `<details>`, `.option-card`, cost bar, table `<thead>`, `.clients-sidebar`) to `#F1F5F9`.
+- Style `input`, `select`, `textarea` with `#F8FAFC` resting fill and `1.5px solid #94A3B8` outline, lifting to `#FFFFFF` + `2px solid #1D4ED8` + focus ring on `:focus-visible`.
+- Style M3 button hierarchy (Filled `.btn-primary` with `--elev-btn` + press scale, Filled Tonal `.btn-secondary`, Outlined `.btn-quiet`) and active/completed journey rail nodes.
+- Style `<dialog>` modals with `--elev-3` shadow, stronger scrim (`rgba(15, 23, 42, 0.52)`), and `#F8FAFC` tinted headers + sticky bottom footers.
+- Add `.field-head`, `.field-label` (`13px`, `600`, `#1E293B`), `.field-meta`, high-contrast `.req-badge` (`req-required`, `req-recommended`, `req-optional`).
 - Add `:is(:user-invalid, .user-invalid-fallback)` and `.field-error` styles (visible only after interaction).
 - Add `.visually-hidden` utility for the single polite live-region error announcer.
 - Add `padding-right: 32px` on `select` elements and `white-space: nowrap` on `.step-name`.
-- Pin `.dialog-foot` and `.client-form-actions` as sticky bottom footers with solid surface background and hairline top border so actions never clip on scroll.
 - Add `.integ-badges` styling for Necessity + Cost badges in `Settings & APIs`, and `.is-disabled` styling for locked export links.
 
 ### `ops/web/app.js`
@@ -260,13 +329,14 @@ Each integration row shows a **Necessity badge**, a **Cost badge** (`Free`, `Fre
 ## 7. Acceptance Criteria & Verification Plan
 
 ### Acceptance Criteria
-1. Every field in `Clients & retainer memory`, `New batch`, `Batch settings`, Steps 3–6 inline forms, and `Signal picker` shows a visible `Required`, `Recommended`, or `Optional` indicator **and** a working `?` toggletip explaining its purpose and blank/default behavior.
-2. All 9 rows in `Settings & APIs` display Necessity (`Required` / `Recommended` / `Optional`), Cost (`Free` / `Freemium` / `Paid`), and a `?` toggletip (explicitly noting SearchApi is a paid subscription and Meta Ad Library only covers EU/UK commercial ads).
-3. Tooltips satisfy WCAG 1.4.13: dismissible via `Escape`, hoverable (pointer can move onto tooltip text without closing), persistent while hovered/focused, opened by click via `popovertargetaction="show"`, synced with `aria-expanded`, and never clipped inside `<dialog>` modals or tables.
-4. Required fields show **no** red error state on initial open; errors appear only after interaction (blur/submit) with visible non-color text and synced `aria-invalid` / `aria-describedby`.
-5. `Clients & retainer memory` keeps `Save client` fully visible via a sticky footer, collapses default settings initially, and displays `Company repeat rule` without clipping.
-6. The 6-step rail displays `Import`, `Websites`, `Qualify`, `Emails`, `Export`, `Bounces` with zero truncation at `1280px` and `1440px`.
-7. Step 5 shows exactly one primary button (`Build final list` when `0` leads, `Save 3-file pack` when `> 0`) and disables empty exports when `0 ready to deliver`.
+1. Clear 5-layer Material Design 3–inspired visual separation across the entire app: dark `#0F172A` navigation rail vs `#E8EDF5` tinted canvas vs elevated `#FFFFFF` primary cards vs `#F1F5F9` recessed sub-containers vs `#94A3B8`-outlined inputs, with bold `700`-weight headings/KPIs and WCAG AA contrast (`>= 4.5:1` for text, `>= 3:1` for UI controls/borders).
+2. Every field in `Clients & retainer memory`, `New batch`, `Batch settings`, Steps 3–6 inline forms, and `Signal picker` shows a visible high-contrast `Required`, `Recommended`, or `Optional` badge **and** a working `?` toggletip explaining its purpose and blank/default behavior.
+3. All 9 rows in `Settings & APIs` display Necessity (`Required` / `Recommended` / `Optional`), Cost (`Free` / `Freemium` / `Paid`), and a `?` toggletip (explicitly noting SearchApi is a paid subscription and Meta Ad Library only covers EU/UK commercial ads).
+4. Tooltips satisfy WCAG 1.4.13: dismissible via `Escape`, hoverable (pointer can move onto tooltip text without closing), persistent while hovered/focused, opened by click via `popovertargetaction="show"`, synced with `aria-expanded`, and never clipped inside `<dialog>` modals or tables.
+5. Required fields show **no** red error state on initial open; errors appear only after interaction (blur/submit) with visible non-color text and synced `aria-invalid` / `aria-describedby`.
+6. `Clients & retainer memory` keeps `Save client` fully visible via a sticky `#F8FAFC` footer, collapses default settings initially, and displays `Company repeat rule` without clipping.
+7. The 6-step rail displays `Import`, `Websites`, `Qualify`, `Emails`, `Export`, `Bounces` with zero truncation at `1280px` and `1440px`, with a bold high-contrast active step state.
+8. Step 5 shows exactly one primary button (`Build final list` when `0` leads, `Save 3-file pack` when `> 0`) and disables empty exports when `0 ready to deliver`.
 
 ### Verification Commands & Checks
 ```bash
